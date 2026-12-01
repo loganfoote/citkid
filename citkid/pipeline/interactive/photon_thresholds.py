@@ -70,7 +70,7 @@ from ...qt_compat import (
     freeze_heights, get_qapp, run_responsive, widget_font_stylesheet
 )
 from ...signal.photons import (
-    PPM, DetectionSettings, OptimalFilter, fit_tau
+    PPM, DetectionSettings, OptimalFilter, fit_tau, tail_fit_start
 )
 from ... import daq_layout as dl
 from .marks import ask_note, ask_reason, reason_and_scope, mark_label
@@ -391,7 +391,16 @@ class PhotonThresholdWindow(QtWidgets.QMainWindow):
         self.tau_fit_box.setSingleStep(0.1)
         self.tau_fit_box.setToolTip('Length of the fit after the skipped '
                                     'samples')
+        self.tau_start_box = QtWidgets.QDoubleSpinBox()
+        self.tau_start_box.setRange(0., 0.99)
+        self.tau_start_box.setDecimals(2)
+        self.tau_start_box.setSingleStep(0.05)
+        self.tau_start_box.setToolTip('The fit begins where the mean pulse '
+                                      'has fallen to this fraction of its '
+                                      'peak (0: skip samples after the '
+                                      'peak instead)')
         fit_form.addRow('skip (samples)', self.tau_skip_box)
+        fit_form.addRow('start (fraction of peak)', self.tau_start_box)
         fit_form.addRow('fit length (ms)', self.tau_fit_box)
         fit_lay.addLayout(fit_form)
         self.fit_scope_tone = QtWidgets.QRadioButton('Apply to this tone')
@@ -838,6 +847,7 @@ class PhotonThresholdWindow(QtWidgets.QMainWindow):
         th = self.thresholds.for_tone(self.res_idxs[i])
         self._set_values(th['hmin'], th['hmax'], th['init_hmax'])
         self.tau_skip_box.setValue(int(th['tau_skip']))
+        self.tau_start_box.setValue(float(th.get('tau_start_frac') or 0.))
         self.tau_fit_box.setValue(1000. if th['tau_fit_s'] is None
                                   else th['tau_fit_s'] * 1e3)
         res = self.results.get(self.rows[i])
@@ -1184,7 +1194,26 @@ class PhotonThresholdWindow(QtWidgets.QMainWindow):
             return np.nan, np.full(3, np.nan), 0
         fit = self.thresholds.for_tone(self.res_idxs[i])
         return fit_tau(res['template'], res['p'], self.dt, fit['tau_skip'],
-                       fit['tau_fit_s'])
+                       fit['tau_fit_s'], start = self._fit_start(res, fit))
+
+    @staticmethod
+    def _fit_start(res, fit):
+        """
+        Return the decay fit's first sample for a tone's fit values.
+
+        Parameters:
+        res (dict): the tone's result (``template``, ``p``).
+        fit (dict): ``Thresholds.for_tone`` output.
+
+        Returns:
+        start (int): the sample, or -1 (``tau_skip`` samples after the
+            peak) without a start fraction, or if the pulse never falls
+            to it.
+        """
+        frac = fit.get('tau_start_frac')
+        if not frac:
+            return -1
+        return tail_fit_start(res['template'], res['p'], frac)
 
     def _fit_pulse(self, res, r_idx):
         """
@@ -1196,8 +1225,10 @@ class PhotonThresholdWindow(QtWidgets.QMainWindow):
         r_idx (int): its resonator index.
         """
         fit = self.thresholds.for_tone(r_idx)
+        start = self._fit_start(res, fit)
         tau, popt, n = fit_tau(res['template'], res['p'], self.dt,
-                               fit['tau_skip'], fit['tau_fit_s'])
+                               fit['tau_skip'], fit['tau_fit_s'],
+                               start = start)
         if not np.isfinite(tau):
             self.fit_curve.setData([], [])
             self.pulse_plot.setTitle('Mean pulse: decay fit failed')
@@ -1205,12 +1236,13 @@ class PhotonThresholdWindow(QtWidgets.QMainWindow):
         t = np.arange(n) * self.dt
         y = (popt[0] * np.exp(-t / popt[1]) + popt[2]) * PPM \
             * self._scale(res)
-        self.fit_curve.setData((t + int(fit['tau_skip']) * self.dt) * 1e3,
-                               y)
+        first = int(fit['tau_skip']) if start < 0 else start - int(res['p'])
+        self.fit_curve.setData((t + first * self.dt) * 1e3, y)
+        where = f"{fit['tau_skip']} samples after the peak" if start < 0 \
+            else f"{fit['tau_start_frac']:g} of the peak"
         self.pulse_plot.setTitle(
-            f'Mean pulse: tau = {tau * 1e6:.3g} us (fit from '
-            f"{fit['tau_skip']} samples after the peak, {n} samples = "
-            f'{n * self.dt * 1e3:.3g} ms)')
+            f'Mean pulse: tau = {tau * 1e6:.3g} us (fit from {where}, '
+            f'{n} samples = {n * self.dt * 1e3:.3g} ms)')
 
     def fit_values(self):
         """
@@ -1219,9 +1251,11 @@ class PhotonThresholdWindow(QtWidgets.QMainWindow):
         Returns:
         tau_skip (int): samples skipped.
         tau_fit_s (float): fit length, s.
+        tau_start_frac (float or None): start fraction (None for 0).
         """
+        frac = float(self.tau_start_box.value())
         return int(self.tau_skip_box.value()), \
-            float(self.tau_fit_box.value()) * 1e-3
+            float(self.tau_fit_box.value()) * 1e-3, frac or None
 
     def apply_fit(self):
         """
@@ -1229,12 +1263,12 @@ class PhotonThresholdWindow(QtWidgets.QMainWindow):
         to all tones (every tone's, dropping their own), and draw the fit
         again (the Apply fit button). No detection is run.
         """
-        skip, fit_s = self.fit_values()
+        skip, fit_s, frac = self.fit_values()
         if self.fit_scope_tone.isChecked():
             self.thresholds.set_fit(self.res_idxs[self.current()], skip,
-                                    fit_s)
+                                    fit_s, frac)
         else:
-            self.thresholds.set_fit_all(skip, fit_s)
+            self.thresholds.set_fit_all(skip, fit_s, frac)
             self.fit_scope_tone.setChecked(True)
         self._fill_list()
         self.update_plots()

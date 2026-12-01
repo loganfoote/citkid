@@ -93,3 +93,14 @@ without text it lists the notes).
 `--no-gui`, `--index-only`, `--sxx-run name`. `--by "text" --fill` writes who did
 the work into the store and its existing report without
 rebuilding the pages (then `--index-only` refreshes the top page).
+
+## Lifetime flags
+
+- A photon result whose median rate near the photon height is above
+  1.5 per second per tone is flagged: a red warning opens the Photons
+  section, the result's line says RATE FLAG, and the top page's photon
+  lifetime cell says "(rate flag)". Optical loading shortens the
+  quasiparticle lifetime, so such a lifetime is not the small-signal
+  one; a run at about 2 photons per second per tone or less gives it.
+- Tones saved as unlit by `6a_find_photons.py` (`DARK_NAME`) are left
+  out of the lifetime medians and the per-resonator lifetime column.

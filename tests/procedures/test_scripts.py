@@ -35,6 +35,15 @@ def load_script(name):
         # The tests run the detection in this process (one test covers
         # the worker pool)
         module.N_WORKERS = 1
+    # The synthetic stores were built for the earlier template and fit
+    # settings; the tail recipe has tests of its own
+    legacy = {'6a_find_photons': dict(
+        TEMPLATE_PRE_S = 0.5e-3, TEMPLATE_POST_S = 2.5e-3,
+        H_WINDOW_FRAC = None, TAU_START_FRAC = None, TAU_FIT_S = 1e-3),
+        '6b_hee': dict(LEVEL = 10., FIT_S = 4e-3, PRE_S = 0.5e-3,
+                       POST_S = 5e-3)}
+    for k, v in legacy.get(name[:-3], {}).items():
+        setattr(module, k, v)
     return module
 
 
@@ -2330,6 +2339,15 @@ def test_08_report_site(photon_store, monkeypatch, capsys, tmp_path):
     assert filled['attrs']['work_by'] == 'AB + CD DAQ, AB analysis'
     page = (dev / 'index.html').read_text('utf-8')
     assert page.count('work-by') == 1 and 'AB + CD DAQ' in page
+    # The synthetic photon rates are far above the flag: the Photons
+    # section opens with the warning, the result says so, the top page's
+    # lifetime cell too
+    assert 'class="warn">Photon rate above 1.5 per second' in page
+    assert 'RATE FLAG: the lifetime is shortened' in page
+    assert page.index('class="warn"') < page.index('RATE FLAG: the')
+    rows = m.site.index_rows(str(out), refresh = True)
+    assert any('(rate flag)' in str(r.get('Photon lifetime [us]'))
+               for r in rows)
     assert dl.open_store(path).attrs['work_by'] == 'AB + CD DAQ, AB analysis'
     # --fill where no report exists yet: saved in the store only
     capsys.readouterr()
@@ -2376,7 +2394,7 @@ def test_08_report_site(photon_store, monkeypatch, capsys, tmp_path):
     # The row the page lists is saved in the manifest
     row = manifest['index_row']
     assert list(row) == site.INDEX_COLUMNS
-    assert row['Photon lifetime [us]'].endswith(' res)')
+    assert row['Photon lifetime [us]'].endswith(' res) (rate flag)')
     assert row['Work by'] == 'AB + CD DAQ, AB analysis'
     assert row['Report generated'] == manifest['built']
     assert row['Resonators'] == str(ov['schedule']['n'])
@@ -3161,3 +3179,104 @@ def test_detect_timestream_workers(photon_store):
         int(r) for r in ts['rows'][:2])
     np.testing.assert_allclose(two[rows[0]]['cand_h'],
                                one[rows[0]]['cand_h'])
+
+
+def test_06_tail_recipe(photon_store, monkeypatch, capsys):
+    """
+    The tail recipe: the pulses averaged within H_WINDOW_FRAC of the
+    photon height, the decay fitted from TAU_START_FRAC of the peak to
+    the end with the per-tone start saved, the rate near the photon
+    height, the lit-tone check against a dark result, the rate warning,
+    and the refit with a start fraction; 6b takes its level from the
+    photon result.
+    """
+    from citkid.pipeline import hee_finder as cf
+    from citkid.pipeline import photon_finder as pf
+    from citkid.signal.photons import PPM
+    path, _ = photon_store
+    m = load_script('6a_find_photons.py')
+    for k, v in dict(TEMPLATE_PRE_S = 0.5e-3, TEMPLATE_POST_S = 2.5e-3,
+                     H_WINDOW_FRAC = (0.75, 1.3), TAU_START_FRAC = 0.5,
+                     TAU_FIT_S = None, TAU_SKIP = 2).items():
+        monkeypatch.setattr(m, k, v)
+    argv = ['--store', str(path), '--overwrite', '--no-gui']
+    monkeypatch.setattr(m, 'TIMESTREAMS', {0: 'recipe_dark'})
+    out = m.main(m.parse_args(argv))
+    text = capsys.readouterr().out
+    assert 'WARNING: median photon rate' in text and 'above 1.5/s' in text
+    root = dl.open_store(path)
+    g = root['photons/recipe_dark']
+    n = len(g['res_idxs'][:])
+    h_ph = g['h_ph'][:]
+    assert np.isfinite(h_ph).all() and (h_ph > 0).all()
+    # Near the mean photon height, in kHz/GHz
+    np.testing.assert_allclose(h_ph, g['amp_ph'][:] * PPM, rtol = 0.3)
+    assert g['lit'][:].all() and g.attrs['dark'] is None
+    assert np.isfinite(g['rate_ph'][:]).all() and (g['rate_ph'][:] > 0).all()
+    np.testing.assert_allclose(g['tau_start_frac'][:], 0.5)
+    assert (g['fit_start'][:] > g['p'][:]).all()
+    assert np.isfinite(g['tau'][:]).all()
+    assert g.attrs['thresholds']['tau_start_frac'] == 0.5
+    assert g.attrs['settings']['h_window_frac'] == [0.75, 1.3]
+    summary = out['recipe_dark']['summary']
+    assert set(summary) >= {'h_ph', 'rate_ph', 'lit', 'fit_start'}
+    # The same run against itself as the dark reference: no tone is lit;
+    # with the result as the reference, the height thresholds are its
+    # and the decay fit is the script's
+    monkeypatch.setattr(m, 'DARK_NAME', 'recipe_dark')
+    monkeypatch.setattr(m, 'TIMESTREAMS', {0: 'recipe_lit'})
+    monkeypatch.setattr(m, 'TAU_START_FRAC', 0.4)
+    m.main(m.parse_args(argv + ['--reference', 'recipe_dark']))
+    th = dl.open_store(path)['photons/recipe_lit'].attrs['thresholds']
+    assert th['tau_start_frac'] == 0.4 and th['tau_fit_s'] is None
+    assert th['hmin'] == g.attrs['thresholds']['hmin']
+    monkeypatch.setattr(m, 'TAU_START_FRAC', 0.5)
+    m.main(m.parse_args(argv))
+    assert 'tones see no photons (unlit' in capsys.readouterr().out
+    root = dl.open_store(path)
+    g2 = root['photons/recipe_lit']
+    assert not g2['lit'][:].any() and g2.attrs['dark'] == 'photons/recipe_dark'
+    assert g2.attrs['lit_min_ratio'] == 3.
+    # Refit with another start fraction: the starts move earlier
+    monkeypatch.setattr(m, 'TAU_START_FRAC', 0.8)
+    monkeypatch.setattr(m, 'TIMESTREAMS', {0: 'recipe_dark'})
+    taus = m.main(m.parse_args(['--store', str(path), '--refit-tau']))
+    g = dl.open_store(path)['photons/recipe_dark']
+    assert np.isfinite(taus['recipe_dark']).all()
+    assert (g['fit_start'][:] <= g2['fit_start'][:]).all()
+    np.testing.assert_allclose(g['tau_start_frac'][:], 0.8)
+    # The report leaves the unlit tones out of the lifetime median
+    from citkid.pipeline import site, report
+    inv = site.inventory(dl.open_store(path))
+    lit_item = next(it for it in inv['photons'] if it['name'] == 'recipe_lit')
+    assert lit_item['n_unlit'] == n and lit_item['tau_median_us'] is None
+    dark_item = next(it for it in inv['photons']
+                     if it['name'] == 'recipe_dark')
+    assert dark_item['rate_flag'] and dark_item['n_unlit'] == 0
+    table = report.lifetime_table(dl.open_store(path), g, 'photons')
+    assert report.rate_flag(table)[0] and 'h_ph' in table and 'lit' in table
+    # 6b: LEVEL = None takes the level from the photon result
+    m6b = load_script('6b_hee.py')
+    monkeypatch.setattr(m6b, 'LEVEL', None)
+    monkeypatch.setattr(m6b, 'LEVEL_FRAC', 0.5)
+    monkeypatch.setattr(m6b, 'LEVEL_MIN', 0.)
+    monkeypatch.setattr(m6b, 'PHOTONS_NAME', 'recipe_dark')
+    monkeypatch.setattr(m6b, 'TIMESTREAMS', {0: 'recipe_hee'})
+    m6b.main(m6b.parse_args(argv))
+    text = capsys.readouterr().out
+    assert 'Tail level' in text and '0.5 of the median photon height' in text
+    gh = dl.open_store(path)['hee/recipe_hee']
+    assert gh.attrs['level_frac'] == 0.5 and \
+        gh.attrs['level_from'] == 'photons/recipe_dark'
+    assert gh.attrs['thresholds']['level'] == pytest.approx(
+        0.5 * np.median(h_ph))
+    # The floor under the level
+    assert m6b.level_from_photons(dl.open_store(path), 'recipe_dark', 0.5,
+                                  floor = 1e9)[0] == 1e9
+    monkeypatch.setattr(m6b, 'PHOTONS_NAME', 'nothing_here')
+    with pytest.raises(KeyError, match = 'LEVEL = None'):
+        m6b.main(m6b.parse_args(argv))
+    root = dl.open_store(path, mode = 'a')
+    for name in ('recipe_dark', 'recipe_lit'):
+        del root[f'photons/{name}']
+    del root['hee/recipe_hee']

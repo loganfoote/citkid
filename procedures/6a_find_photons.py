@@ -18,6 +18,7 @@ import os
 import numpy as np
 from citkid import daq_layout as dl
 from citkid.pipeline import photon_finder as pf
+from citkid.pipeline.report import RATE_FLAG_PER_S
 from citkid.signal.photons import DetectionSettings
 from citkid.qt_compat import set_theme
 
@@ -47,12 +48,16 @@ HMIN = 1.
 HMAX = 3.2
 HMIN_FALSE_FRAC = None
 HMIN_AUTO_MAX = 1.6
-TEMPLATE_PRE_S = 0.5e-3
-TEMPLATE_POST_S = 2.5e-3
+TEMPLATE_PRE_S = 1.e-3
+TEMPLATE_POST_S = 9.e-3
 FILTER_POST_S = 1.0e-3
+H_WINDOW_FRAC = (0.75, 1.3)
+TAU_START_FRAC = 0.15
 TAU_SKIP = 2
-TAU_FIT_S = 1.e-3
+TAU_FIT_S = None
 HIGHPASS_HZ = 10.
+DARK_NAME = None
+LIT_MIN_RATIO = 3.
 
 # Coincidences and HEEs
 COINC_NSIGMA = 4.
@@ -157,7 +162,10 @@ def detection_settings():
         init_hmax = INIT_HMAX, of_iterations = OF_ITERATIONS, hmin = HMIN,
         hmax = HMAX, hmin_false_frac = HMIN_FALSE_FRAC,
         hmin_auto_max = HMIN_AUTO_MAX, coinc_nsigma = COINC_NSIGMA,
-        tau_skip = TAU_SKIP, tau_fit_s = TAU_FIT_S)
+        tau_skip = TAU_SKIP, tau_fit_s = TAU_FIT_S,
+        tau_start_frac = TAU_START_FRAC,
+        h_window_frac = None if H_WINDOW_FRAC is None
+        else tuple(float(f) for f in H_WINDOW_FRAC))
 
 def find_photons(
     ts, data, settings, thresholds, interactive, reference = None,
@@ -267,6 +275,20 @@ def report(ts, results, summary):
           + (f' ({left_out} uncalibrated left out)' if left_out else '')
           + f', {n_used} photons averaged, {n_cr} HEEs '
           f'({n_cr / duration:.3g}/s)')
+    lit = summary.get('lit', {})
+    unlit = [int(ts['res_idxs'][k]) for k, r in enumerate(ts['rows'])
+             if int(r) in lit and not lit[int(r)]]
+    if unlit:
+        print(f'  {len(unlit)} tones see no photons (unlit, left out of '
+              f'the lifetime summary): res {unlit}')
+    rates = np.array([summary.get('rate_ph', {}).get(int(r), np.nan)
+                      for r in ok], dtype = float)
+    rates = rates[np.isfinite(rates)]
+    if len(rates) and np.median(rates) > RATE_FLAG_PER_S:
+        print(f'  WARNING: median photon rate {np.median(rates):.3g}/s per '
+              f'tone is above {RATE_FLAG_PER_S:g}/s: optical loading '
+              'shortens the lifetime, so it is not the small-signal '
+              'lifetime')
     for k, r in enumerate(ts['rows']):
         res = results.get(int(r))
         if not isinstance(res, dict):
@@ -348,7 +370,8 @@ def start_one(
     elif ref_grp is None:
         thresholds = pf.Thresholds(hmin = HMIN, hmax = HMAX,
                                    init_hmax = INIT_HMAX, tau_skip = TAU_SKIP,
-                                   tau_fit_s = TAU_FIT_S)
+                                   tau_fit_s = TAU_FIT_S,
+                                   tau_start_frac = TAU_START_FRAC)
         marked = pf.apply_tone_marks(root, ts, thresholds, stage)
         rows = None
         if window and not args.phased and TONES_BEFORE_WINDOW is not None:
@@ -359,6 +382,9 @@ def start_one(
         mode = 'full'
     else:
         thresholds, filters = reference_for(ref_grp, settings)
+        # The reference gives the height thresholds; the decay fit is
+        # this script's
+        thresholds.set_fit_all(TAU_SKIP, TAU_FIT_S, TAU_START_FRAC)
         if args.reuse == 'filter':
             reference = filters
             if any(abs(f['dt'] - ts['dt']) > 1e-12 * ts['dt']
@@ -413,10 +439,15 @@ def finish_one(root, st, settings, results_grp, ref_grp, args):
     """
     name, ts, data = st['name'], st['ts'], st['data']
     results, thresholds, mode = st['results'], st['thresholds'], st['mode']
+    dark, dark_path = None, None
+    if DARK_NAME is not None:
+        dark_grp = results_grp[str(DARK_NAME)]
+        dark, dark_path = pf.dark_rates(dark_grp), dark_grp.path
     summary = pf.finish_timestream(root, ts, data, results, settings,
                                    coinc_win = COINC_WIN,
                                    hee_min_mult = HEE_MIN_MULT,
-                                   thresholds = thresholds)
+                                   thresholds = thresholds, dark = dark,
+                                   lit_min_ratio = LIT_MIN_RATIO)
     if name in results_grp:
         print(f'Replacing photons/{name}')
     grp = dl.create_group(results_grp, name, 'analysis', overwrite = True)
@@ -426,7 +457,8 @@ def finish_one(root, st, settings, results_grp, ref_grp, args):
         calibration = ts['cal'],
         reference = None if ref_grp is None else ref_grp.path,
         reuse = None if ref_grp is None else args.reuse,
-        continued_from = None if st['continued'] is None else mode[15:])))
+        continued_from = None if st['continued'] is None else mode[15:],
+        dark = dark_path, lit_min_ratio = LIT_MIN_RATIO)))
     save_notes(grp, args.notes)
     report(ts, results, summary)
     st['data'] = None
@@ -454,7 +486,7 @@ def refit_taus(root, named):
             raise KeyError(f'{ts["run"]} tone set {ts["tone_set"]} has no '
                            f'saved result photons/{name}')
         grp = root[pf.PHOTONS_GROUP][name]
-        tau = pf.refit_tau(grp, TAU_SKIP, TAU_FIT_S)
+        tau = pf.refit_tau(grp, TAU_SKIP, TAU_FIT_S, TAU_START_FRAC)
         out[name] = tau
         ok = np.isfinite(tau)
         print(f'photons/{name}: {ok.sum()} of {len(tau)} decay times fit '

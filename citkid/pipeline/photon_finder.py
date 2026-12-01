@@ -268,7 +268,8 @@ def describe_result(grp):
     n = grp['res_idxs'].shape[0] if 'res_idxs' in grp else 0
     own = sum(1 for r in th.overrides if th.has_own(r))
     fits = sum(1 for r, o in th.overrides.items()
-               if 'tau_skip' in o or 'tau_fit_s' in o)
+               if 'tau_skip' in o or 'tau_fit_s' in o
+               or 'tau_start_frac' in o)
     return (f"{a.get('run')} tone set {a.get('tone_set')}, {n} tones\n"
             f"created {a.get('created')}, {a.get('mode')}\n"
             f"{own} tones with their own thresholds, {fits} with their "
@@ -740,8 +741,12 @@ class Thresholds:
         samples after its maximum. Default 2.
     tau_fit_s (float or None): the fit covers this long, s. Default 1 ms.
         None: the whole template after the maximum.
+    tau_start_frac (float or None): the fit begins where the mean pulse
+        has fallen to this fraction of its peak, instead of ``tau_skip``
+        samples after it (``signal.photons.tail_fit_start``). Default
+        None.
     overrides (dict): res_idx: dict with any of 'hmin', 'hmax',
-        'init_hmax', 'tau_skip', 'tau_fit_s'.
+        'init_hmax', 'tau_skip', 'tau_fit_s', 'tau_start_frac'.
     bad (dict): res_idx: reason, for the tones marked bad (in the
         threshold window): left out of the coincidences, HEEs and
         mean pulses, and not used as a reference.
@@ -756,6 +761,7 @@ class Thresholds:
     init_hmax: float = 3.
     tau_skip: int = 2
     tau_fit_s: float = 1e-3
+    tau_start_frac: float = None
     overrides: dict = dataclasses.field(default_factory = dict)
     bad: dict = dataclasses.field(default_factory = dict)
     limits: dict = dataclasses.field(default_factory = dict)
@@ -803,7 +809,7 @@ class Thresholds:
         """
         self.bad.pop(int(res_idx), None)
 
-    def set_fit(self, res_idx, tau_skip, tau_fit_s):
+    def set_fit(self, res_idx, tau_skip, tau_fit_s, tau_start_frac = None):
         """
         Give one resonator its own decay-fit values.
 
@@ -811,23 +817,34 @@ class Thresholds:
         res_idx (int): resonator index.
         tau_skip (int): samples skipped after the maximum.
         tau_fit_s (float or None): fit length, s.
+        tau_start_frac (float or None): fraction of the peak the fit
+            starts at. Default None: the global value.
         """
         o = self.overrides.setdefault(int(res_idx), {})
         o['tau_skip'] = int(tau_skip)
         o['tau_fit_s'] = None if tau_fit_s is None else float(tau_fit_s)
+        # No fraction given: the tone takes the global one
+        if tau_start_frac is None:
+            o.pop('tau_start_frac', None)
+        else:
+            o['tau_start_frac'] = float(tau_start_frac)
 
-    def set_fit_all(self, tau_skip, tau_fit_s):
+    def set_fit_all(self, tau_skip, tau_fit_s, tau_start_frac = None):
         """
         Set the decay-fit values of every resonator, dropping their own.
 
         Parameters:
         tau_skip (int): samples skipped after the maximum.
         tau_fit_s (float or None): fit length, s.
+        tau_start_frac (float or None): fraction of the peak the fit
+            starts at. Default None.
         """
         self.tau_skip = int(tau_skip)
         self.tau_fit_s = None if tau_fit_s is None else float(tau_fit_s)
+        self.tau_start_frac = None if tau_start_frac is None \
+            else float(tau_start_frac)
         for r in list(self.overrides):
-            for key in ('tau_skip', 'tau_fit_s'):
+            for key in ('tau_skip', 'tau_fit_s', 'tau_start_frac'):
                 self.overrides[r].pop(key, None)
             if not self.overrides[r]:
                 del self.overrides[r]
@@ -854,11 +871,12 @@ class Thresholds:
 
         Returns:
         values (dict): 'hmin', 'hmax', 'init_hmax', 'tau_skip',
-            'tau_fit_s'.
+            'tau_fit_s', 'tau_start_frac'.
         """
         out = dict(hmin = self.hmin, hmax = self.hmax,
                    init_hmax = self.init_hmax, tau_skip = self.tau_skip,
-                   tau_fit_s = self.tau_fit_s)
+                   tau_fit_s = self.tau_fit_s,
+                   tau_start_frac = self.tau_start_frac)
         out.update(self.overrides.get(int(res_idx), {}))
         return out
 
@@ -868,12 +886,14 @@ class Thresholds:
 
         Returns:
         values (dict): 'hmin', 'hmax', 'init_hmax', 'tau_skip',
-            'tau_fit_s', 'overrides' (keys as strings), 'bad' (keys as
-            strings), 'limits', 'reviewed' (sorted list).
+            'tau_fit_s', 'tau_start_frac', 'overrides' (keys as
+            strings), 'bad' (keys as strings), 'limits', 'reviewed'
+            (sorted list).
         """
         return dict(hmin = self.hmin, hmax = self.hmax,
                     init_hmax = self.init_hmax, tau_skip = self.tau_skip,
                     tau_fit_s = self.tau_fit_s,
+                    tau_start_frac = self.tau_start_frac,
                     overrides = {str(k): dict(v)
                                  for k, v in self.overrides.items()},
                     bad = {str(k): str(v) for k, v in self.bad.items()},
@@ -900,6 +920,7 @@ class Thresholds:
             init_hmax = values['init_hmax'],
             tau_skip = int(values.get('tau_skip', 2)),
             tau_fit_s = values.get('tau_fit_s', 1e-3),
+            tau_start_frac = values.get('tau_start_frac'),
             overrides = {int(k): dict(v)
                          for k, v in values.get('overrides', {}).items()},
             bad = {int(k): str(v) for k, v in bad.items()},
@@ -1018,7 +1039,7 @@ def tone_writes(root, ts):
 
 def finish_timestream(
     root, ts, data, results, settings, coinc_win = 2, hee_min_mult = 3,
-    progress = True, thresholds = None
+    progress = True, thresholds = None, dark = None, lit_min_ratio = 3.
 ):
     """
     Find coincidences and HEEs per tone write, and average each
@@ -1040,16 +1061,29 @@ def finish_timestream(
     thresholds (Thresholds or None): for the bad marks and each tone's
         decay-fit values. Default None: no bad tones, the settings' fit
         values.
+    dark (dict or None): res_idx: photon rate of a dark run
+        (``dark_rates``), for the lit-tone check: a tone whose rate near
+        its photon height is below ``lit_min_ratio`` times its dark rate
+        is unlit. Default None: every tone counts as lit.
+    lit_min_ratio (float): the ratio. Default 3.
 
     Returns:
     summary (dict): ``mult`` (row: multiplicity of each pulse candidate),
         ``avg`` (row: mean photon pulse), ``p`` (row: index of its
         maximum), ``used`` (row: the pulses averaged), ``tau`` (row: decay
-        time, s), ``hee`` (dict of arrays: ``events`` with ``t0``,
+        time, s), ``h_ph`` (row: photon height, kHz/GHz:
+        ``signal.photons.photon_height``, NaN without the fractional
+        window), ``rate_ph`` (row: pulses per second near the photon
+        height, or in the height window without the fractional window),
+        ``lit`` (row: True if the tone sees photons), ``fit_start`` (row:
+        the decay fit's first sample, -1 when it starts after the
+        maximum by ``tau_skip``), ``hee`` (dict of arrays: ``events``
+        with ``t0``,
         ``time_s``, ``mult``, ``write_idx``; ``hits`` with ``event``,
         ``row``, ``res_idx``, ``idx``, ``h``, ``x``, ``raw``).
     """
     mult, avg, peak, used, tau = {}, {}, {}, {}, {}
+    h_ph, rate_ph, lit, fit_start = {}, {}, {}, {}
     ev_cols = {k: [] for k in ('t0', 'mult', 'write_idx')}
     hit_cols = {k: [] for k in ('event', 'row', 'res_idx', 'idx', 'h', 'x',
                                 'raw')}
@@ -1079,20 +1113,43 @@ def finish_timestream(
             hit_cols[key].append(hits[key])
         n_events += k
     rows = [int(r) for r in ts['rows'] if int(r) in mult]
+    duration = max(float(ts['stop'] - ts['start']) * data.dt, 1e-12)
+    frac = settings.h_window_frac
     for r, d in tqdm(data.get(rows), total = len(rows),
                      disable = not progress, desc = 'Averaging'):
+        res = results[r]
+        hp = ph.photon_height(res['cand_h'], res['hmin'], res['hmax']) \
+            if frac is not None else np.nan
         try:
-            a, p, u, _ = ph.average_pulse(d, results[r], mult[r],
-                                          gap = settings.baseline_gap)
+            a, p, u, _ = ph.average_pulse(d, res, mult[r],
+                                          gap = settings.baseline_gap,
+                                          window_frac = frac, h_ph = hp)
         except ValueError:
             continue
         avg[r], peak[r], used[r] = a, p, u
+        h_ph[r] = hp
+        # The photons counted: near the photon height, any multiplicity
+        h = np.asarray(res['cand_h'], dtype = float)
+        if frac is not None and np.isfinite(hp):
+            near_ph = (h >= frac[0] * hp) & (h <= frac[1] * hp)
+        else:
+            near_ph = (h >= res['hmin']) & (h <= res['hmax'])
+        rate_ph[r] = float(near_ph.sum() / duration)
+        r_idx = int(res_of_row[r])
+        lit[r] = True
+        if dark is not None and r_idx in dark and np.isfinite(dark[r_idx]):
+            lit[r] = rate_ph[r] > float(lit_min_ratio) * float(dark[r_idx])
         if thresholds is None:
             skip, fit_s = settings.tau_skip, settings.tau_fit_s
+            start_frac = settings.tau_start_frac
         else:
-            fit = thresholds.for_tone(res_of_row[r])
+            fit = thresholds.for_tone(r_idx)
             skip, fit_s = fit['tau_skip'], fit['tau_fit_s']
-        tau[r] = ph.fit_tau(a, p, data.dt, skip, fit_s)[0]
+            start_frac = fit.get('tau_start_frac')
+        start = -1 if start_frac is None else \
+            ph.tail_fit_start(a, p, start_frac)
+        fit_start[r] = int(start)
+        tau[r] = ph.fit_tau(a, p, data.dt, skip, fit_s, start = start)[0]
 
     def cat(parts, dtype):
         """
@@ -1113,7 +1170,25 @@ def finish_timestream(
     hits = {k: cat(v, np.int64 if k in ('event', 'row', 'res_idx', 'idx')
                    else np.float64) for k, v in hit_cols.items()}
     return dict(mult = mult, avg = avg, p = peak, used = used, tau = tau,
+                h_ph = h_ph, rate_ph = rate_ph, lit = lit,
+                fit_start = fit_start,
                 hee = dict(events = events, hits = hits))
+
+def dark_rates(grp):
+    """
+    Read a dark photon result's rate per tone, for the lit-tone check
+    (``finish_timestream``).
+
+    Parameters:
+    grp (zarr.Group): the dark result (``photons/<name>``).
+
+    Returns:
+    rates (dict): res_idx: pulses per second near the photon height
+        (``rate_ph``), or in the height window for a result without it.
+    """
+    key = 'rate_ph' if 'rate_ph' in grp else 'rate'
+    return {int(r): float(v) for r, v in zip(grp['res_idxs'][:],
+                                             grp[key][:])}
 
 ################################################################################
 ##################################### Saving ###################################
@@ -1137,7 +1212,12 @@ def save_timestream(
     window, x),
     ``avg_pulse`` (mean photon pulse: height window and multiplicity 1, x),
     ``psd``, ``filter``, ``bad`` and ``bad_reason`` (marked bad in the
-    window), ``tau_skip`` and ``tau_fit_s`` (the decay fit's values);
+    window), ``tau_skip``, ``tau_fit_s`` and ``tau_start_frac`` (the
+    decay fit's values; ``tau_start_frac`` NaN when unused),
+    ``fit_start`` (the fit's first sample, -1 when by ``tau_skip``),
+    ``h_ph`` (photon height, kHz/GHz, NaN without a fractional window),
+    ``rate_ph`` (pulses per second near it) and ``lit`` (the tone sees
+    photons: ``finish_timestream``);
     ``pulses/``
     (every coincidence candidate: ``row``, ``idx`` (sample in the window),
     ``h`` (height, kHz/GHz), ``raw`` (raw peak, x), ``candidate`` (at or
@@ -1239,6 +1319,19 @@ def save_timestream(
     dl.write_array(grp, 'tau_fit_s', np.array(
         [thresholds.for_tone(ri)['tau_fit_s'] or np.nan
          for ri in ts['res_idxs']], dtype = float))
+    dl.write_array(grp, 'tau_start_frac', np.array(
+        [thresholds.for_tone(ri).get('tau_start_frac') or np.nan
+         for ri in ts['res_idxs']], dtype = float))
+    dl.write_array(grp, 'fit_start', per_tone(
+        lambda r, res: summary.get('fit_start', {}).get(r, -1),
+        -1).astype(np.int64))
+    dl.write_array(grp, 'h_ph', per_tone(
+        lambda r, res: summary.get('h_ph', {}).get(r, np.nan)))
+    dl.write_array(grp, 'rate_ph', per_tone(
+        lambda r, res: summary.get('rate_ph', {}).get(r, res['rate'])))
+    dl.write_array(grp, 'lit', per_tone(
+        lambda r, res: float(summary.get('lit', {}).get(r, True)),
+        1.) > 0.5)
     dl.write_array(grp, 'n_used', per_tone(
         lambda r, res: len(summary['used'].get(r, [])), 0))
     dl.write_array(grp, 'tau', per_tone(
@@ -1437,7 +1530,7 @@ def load_results(grp, settings = None):
         results[row] = res
     return results, thresholds
 
-def refit_tau(grp, tau_skip, tau_fit_s):
+def refit_tau(grp, tau_skip, tau_fit_s, tau_start_frac = None):
     """
     Fit the decay times of a saved result's mean photon pulses again
     (``signal.photons.fit_tau``) with other fit values for every tone,
@@ -1449,6 +1542,9 @@ def refit_tau(grp, tau_skip, tau_fit_s):
     tau_skip (int): samples after the maximum to skip.
     tau_fit_s (float or None): length of the fit, s (None: the whole
         template after the maximum).
+    tau_start_frac (float or None): the fit begins where the mean pulse
+        has fallen to this fraction of its peak. Default None: ``tau_skip``
+        samples after the maximum.
 
     Returns:
     tau (np.array): the new decay times, s (NaN where there is no mean
@@ -1456,22 +1552,31 @@ def refit_tau(grp, tau_skip, tau_fit_s):
     """
     avg, p, dt = grp['avg_pulse'][:], grp['p'][:], float(grp.attrs['dt'])
     tau = np.full(len(p), np.nan)
+    starts = np.full(len(p), -1, dtype = np.int64)
     for i in range(len(p)):
         if np.isfinite(p[i]) and np.isfinite(avg[i]).any():
             pulse = np.where(np.isfinite(avg[i]), avg[i], 0.)
+            if tau_start_frac is not None:
+                starts[i] = ph.tail_fit_start(pulse, int(p[i]),
+                                              tau_start_frac)
             tau[i] = ph.fit_tau(pulse, int(p[i]), dt, tau_skip,
-                                tau_fit_s)[0]
+                                tau_fit_s, start = int(starts[i]))[0]
     for name, value in (('tau', tau),
                         ('tau_skip', np.full(len(p), int(tau_skip))),
                         ('tau_fit_s', np.full(len(p), np.nan if tau_fit_s
-                                              is None else tau_fit_s))):
+                                              is None else tau_fit_s)),
+                        ('tau_start_frac', np.full(
+                            len(p), np.nan if tau_start_frac is None
+                            else float(tau_start_frac))),
+                        ('fit_start', starts)):
         if name in grp:
             del grp[name]
         dl.write_array(grp, name, value)
     settings = dict(grp.attrs.get('settings', {}))
-    settings.update(tau_skip = int(tau_skip), tau_fit_s = tau_fit_s)
+    settings.update(tau_skip = int(tau_skip), tau_fit_s = tau_fit_s,
+                    tau_start_frac = tau_start_frac)
     th = Thresholds.from_dict(grp.attrs['thresholds'])
-    th.set_fit_all(tau_skip, tau_fit_s)
+    th.set_fit_all(tau_skip, tau_fit_s, tau_start_frac)
     grp.attrs.update(dl.to_jsonable(dict(
         settings = settings, thresholds = th.to_dict(),
         tau_refit = dl._now())))

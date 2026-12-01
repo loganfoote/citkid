@@ -410,3 +410,46 @@ def test_detect_with_filter():
         ph.detect_with_filter(d2, 2 * DT, ref)
     with pytest.raises(ph.DetectionError):
         ph.detect_with_filter(d2, DT, ref, hmin = 5., hmax = 6.)
+
+
+def test_tail_recipe_helpers():
+    """
+    The photon height is the mode of the heights in the window; the
+    decay fit can start where the pulse falls to a fraction of its peak
+    and run to the end; the averaged pulses can be chosen within a
+    fraction of the photon height.
+    """
+    rng = np.random.default_rng(5)
+    h = np.concatenate((rng.normal(2., 0.1, 400), rng.normal(1., 0.1, 100),
+                        rng.uniform(0.5, 3., 50)))
+    assert ph.photon_height(h, 0.5, 3.) == pytest.approx(2., abs = 0.1)
+    assert np.isnan(ph.photon_height(h[:3], 0.5, 3.))
+    t = np.arange(400) * DT
+    avg = np.concatenate((np.zeros(20), np.exp(-t / TAU)))
+    p = 20
+    start = ph.tail_fit_start(avg, p, 0.15)
+    assert avg[start] <= 0.15 and avg[start - 1] > 0.15 and start > p
+    assert ph.tail_fit_start(avg, p, 0.) == -1
+    assert ph.tail_fit_start(np.zeros(10), 0, 0.5) == -1
+    tau, popt, n = ph.fit_tau(avg, p, DT, start = start)
+    assert tau == pytest.approx(TAU, rel = 0.02) and n == len(avg) - start
+    # A negative start means the usual n_skip after the peak
+    assert ph.fit_tau(avg, p, DT, n_skip = 3, start = -1)[2] == \
+        len(avg) - p - 3
+    # average_pulse within a fraction of the photon height: only the
+    # pulses near it; the others are left out
+    n_s = int(10 / DT)
+    times = np.sort(rng.choice(np.arange(500, n_s - 500, 400), 800,
+                               replace = False))
+    height = np.where(rng.random(800) < 0.7, 1., 2.)
+    x = synth(rng, n_s, times, height = height)
+    d = ph.detection_timestream(x, DT)
+    res = ph.run_detection(d, DT, hmin = 0.5, hmax = 2.5)
+    hp = ph.photon_height(res['cand_h'], res['hmin'], res['hmax'])
+    assert hp == pytest.approx(1., abs = 0.15)
+    avg1, p1, used1, _ = ph.average_pulse(d, res, window_frac = (0.75, 1.3),
+                                          h_ph = hp)
+    avg_all, _, used_all, _ = ph.average_pulse(d, res)
+    assert len(used1) < len(used_all)
+    assert avg1[p1] == pytest.approx(1e-6, rel = 0.1)
+    assert avg_all[p1] > avg1[p1]

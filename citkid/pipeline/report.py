@@ -105,6 +105,10 @@ def _bad(root, grp):
 ################################################################################
 ################################## Lifetimes ###################################
 ################################################################################
+# A photon result whose median rate per tone is above this is flagged:
+# optical loading shortens the lifetime (lifetime_fit_strategy notes)
+RATE_FLAG_PER_S = 1.5
+
 def lifetime_table(root, grp, kind):
     """
     Tabulate a photon or HEE result per tone.
@@ -118,20 +122,57 @@ def lifetime_table(root, grp, kind):
     table (pd.DataFrame): ``res_idx``, ``fres`` (Hz), ``height`` (the mean
         pulse's optimal-filter height, kHz/GHz; NaN for HEEs),
         ``tau`` (s), ``rate`` (pulses per second), ``n_used``,
-        ``status``, ``bad``, ``bad_reason``.
+        ``status``, ``bad``, ``bad_reason``; for photons also ``h_ph``
+        (photon height, kHz/GHz), ``rate_ph`` (pulses per second near it)
+        and ``lit`` (the tone sees photons), NaN / True for a result
+        saved without them.
     """
     bad, reason = _bad(root, grp)
     height = np.asarray(grp['amp_ph'][:], dtype = float) * PPM \
         if kind == 'photons' else np.full(len(bad), np.nan)
     rate = np.asarray(grp['rate'][:], dtype = float) if 'rate' in grp \
         else np.full(len(bad), np.nan)
-    return pd.DataFrame(dict(
+    n = len(bad)
+    table = pd.DataFrame(dict(
         res_idx = np.asarray(grp['res_idxs'][:], dtype = int),
         fres = tone_frequencies(root, grp), height = height,
         tau = np.asarray(grp['tau'][:], dtype = float), rate = rate,
         n_used = np.asarray(grp['n_used'][:], dtype = int),
         status = np.asarray(grp['status'][:], dtype = str), bad = bad,
         bad_reason = reason))
+    if kind == 'photons':
+        table['h_ph'] = np.asarray(grp['h_ph'][:], dtype = float) \
+            if 'h_ph' in grp else np.full(n, np.nan)
+        table['rate_ph'] = np.asarray(grp['rate_ph'][:], dtype = float) \
+            if 'rate_ph' in grp else rate
+        table['lit'] = np.asarray(grp['lit'][:], dtype = bool) \
+            if 'lit' in grp else np.ones(n, dtype = bool)
+    return table
+
+def rate_flag(table):
+    """
+    Say whether a photon result's rate is too high for its lifetime to
+    be the small-signal one: the median rate near the photon height
+    over the good, lit tones is above ``RATE_FLAG_PER_S``.
+
+    Parameters:
+    table (pd.DataFrame): ``lifetime_table`` output.
+
+    Returns:
+    flagged (bool): True if so.
+    rate (float): the median rate, per second (NaN without tones).
+    """
+    if 'rate_ph' not in table:
+        return False, np.nan
+    good = table[~table['bad'] & np.isfinite(table['tau'])]
+    if 'lit' in good:
+        good = good[good['lit']]
+    rates = good['rate_ph'].to_numpy(dtype = float)
+    rates = rates[np.isfinite(rates)]
+    if not len(rates):
+        return False, np.nan
+    med = float(np.median(rates))
+    return med > RATE_FLAG_PER_S, med
 
 def multiplicity_table(grp, kind):
     """
@@ -738,6 +779,15 @@ def report_text(root, lifetimes, groups):
             if 'rate' in good and np.isfinite(good['rate']).any():
                 lines.append(f"  pulses per second: median "
                              f"{np.nanmedian(good['rate']):.3g}")
+            flagged, med = rate_flag(t)
+            if flagged:
+                lines.append(f'  WARNING: photon rate {med:.3g}/s per tone '
+                             f'is above {RATE_FLAG_PER_S:g}/s: optical '
+                             'loading shortens the lifetime, so it is not '
+                             'the small-signal lifetime')
+            if 'lit' in t and (~t['lit']).any():
+                lines.append(f"  {int((~t['lit']).sum())} tones see no "
+                             'photons (unlit, left out)')
         events = multiplicity_table(grp, kind)
         if len(events):
             m = events['mult'].to_numpy()

@@ -592,13 +592,23 @@ def inventory(root):
                 bad = np.asarray(g['bad'][:], bool) if 'bad' in g \
                     else np.zeros(len(tau), bool)
                 ok = np.isfinite(tau) & ~bad
+                lit = np.asarray(g['lit'][:], bool) if 'lit' in g \
+                    else np.ones(len(tau), bool)
+                ok &= lit
                 item.update(n_tones = int(len(tau)), n_bad = int(bad.sum()),
+                            n_unlit = int((~lit).sum()),
                             tau_median_us = float(np.median(tau[ok]) * 1e6)
-                            if ok.any() else None)
-                if 'rate' in g:
-                    rate = np.asarray(g['rate'][:], float)[ok]
+                            if ok.any() else None, rate_flag = False)
+                rate_key = 'rate_ph' if 'rate_ph' in g else 'rate' \
+                    if 'rate' in g else None
+                if rate_key is not None:
+                    rate = np.asarray(g[rate_key][:], float)[ok]
+                    rate = rate[np.isfinite(rate)]
                     item['rate_median'] = float(np.median(rate)) \
                         if len(rate) else None
+                    item['rate_flag'] = kind == 'photons' and \
+                        item['rate_median'] is not None and \
+                        item['rate_median'] > treport.RATE_FLAG_PER_S
             items.append(item)
         inv[kind] = items
     groups = []
@@ -1169,10 +1179,15 @@ def resonator_summary(data, sxx_run = None):
                 r = int(t['res_idx'])
                 if r not in rows:
                     continue
-                rows[r][f'{prefix}_tau_us'] = t['tau'] * 1e6
+                lit = bool(t['lit']) if 'lit' in t else True
+                rows[r][f'{prefix}_tau_us'] = t['tau'] * 1e6 if lit \
+                    else np.nan
                 if kind == 'photons':
-                    rows[r]['photon_height'] = t['height']
-                    rows[r]['photon_rate'] = t['rate']
+                    rows[r]['photon_height'] = t['h_ph'] \
+                        if 'h_ph' in t and np.isfinite(t['h_ph']) \
+                        else t['height']
+                    rows[r]['photon_rate'] = t['rate_ph'] \
+                        if 'rate_ph' in t else t['rate']
     # Every saved timestream's spectra, in store order, the later ones
     # overwriting; those of ``sxx_run`` moved last so they win
     spectra = [(g, g[name]) for g in data.psd_groups
@@ -1230,6 +1245,9 @@ pre { background: #f6f6f6; padding: 8px; font-size: 0.85em;
 .wrap { overflow-x: auto; }
 .nav a { margin-right: 16px; }
 .small { font-size: 0.85em; color: #555; }
+.warn { color: #b00020; font-weight: bold; border: 2px solid #b00020;
+  background: #fff3f3; padding: 6px 10px; margin: 8px 0; }
+.rate-flag { color: #b00020; font-weight: bold; }
 .comment { border-left: 3px solid #cfd8e3; padding: 4px 10px;
   margin: 6px 0; }
 #comment-form input:not([type=hidden]), #comment-form textarea {
@@ -1625,6 +1643,7 @@ def _taken_table(inv, attachments = None):
                 details = (f"{it.get('n_tones')} tones, {it.get('n_bad')} "
                            f"bad, median lifetime "
                            f"{_fmt(it.get('tau_median_us'))} us"
+                           + (', RATE FLAG' if it.get('rate_flag') else '')
                            if it['complete'] else 'saved incompletely')))
     for g in inv['psds']:
         rows.append(dict(kind = 'Noise spectra', path = g['path'],
@@ -1699,6 +1718,29 @@ def _percentiles(values):
     lo, hi = np.percentile(v, [1, 99])
     return [float(lo), float(hi), int(len(v))]
 
+def rate_flag_html(items):
+    """
+    Write the warning at the top of the Photons section for the results
+    whose photon rate is above ``report.RATE_FLAG_PER_S`` per tone.
+
+    Parameters:
+    items (list of dict): ``inventory`` photon items.
+
+    Returns:
+    html (str): the warning, or '' when no result is flagged.
+    """
+    flagged = [it for it in items if it.get('rate_flag')
+               and it.get('in_report', True)]
+    if not flagged:
+        return ''
+    names = ', '.join(f"{_esc(it['name'])} ({_fmt(it.get('rate_median'))} "
+                      '/s)' for it in flagged)
+    return (f'<p class="warn">Photon rate above '
+            f'{treport.RATE_FLAG_PER_S:g} per second per tone in {names}: '
+            'optical loading shortens the quasiparticle lifetime, so these '
+            'lifetimes are not the small-signal lifetime. Take a run at '
+            'about 2 photons per second per tone or less for that.</p>')
+
 def store_overview(inv, summary):
     """
     Reduce a store's results to the numbers the site's top page lists.
@@ -1719,7 +1761,9 @@ def store_overview(inv, summary):
     out = dict(notes = str((inv.get('attrs') or {}).get('notes') or ''),
                n_tones = None, n_resonators = None, yield_pct = None,
                fres_mhz = None, photon_tau_us = None, hee_tau_us = None,
-               sxx_cn_10hz = None)
+               sxx_cn_10hz = None,
+               photon_rate_flag = any(it.get('rate_flag')
+                                      for it in inv.get('photons', [])))
     tuned = [t for t in inv.get('tunings', []) if t.get('n_tones')]
     if tuned:
         t = tuned[-1]
@@ -2125,10 +2169,17 @@ def build_device(root, out_root, force = False, dpi = FIG_DPI,
                 f"{it.get('n_tones')} tones, {it.get('n_bad')} marked bad; "
                 f"median lifetime {_fmt(it.get('tau_median_us'))} us"
                 + (f", median rate {_fmt(it.get('rate_median'))} /s"
-                   if it.get('rate_median') is not None else ''),
+                   if it.get('rate_median') is not None else '')
+                + (f", {it['n_unlit']} unlit tones left out"
+                   if it.get('n_unlit') else '')
+                + ('<span class="rate-flag">; RATE FLAG: the lifetime is '
+                   'shortened by optical loading</span>'
+                   if it.get('rate_flag') else ''),
                 files = files))
-        body.append(section_html(title, versions_html(kind, items,
-                                                       attachments)))
+        inner = versions_html(kind, items, attachments)
+        if kind == 'photons':
+            inner = rate_flag_html(inv[kind]) + inner
+        body.append(section_html(title, inner))
     items = []
     for g in reversed(inv['psds']):
         key = f"psd{g['p']}"
@@ -2241,7 +2292,8 @@ def index_row(manifest, cooldown, folder, comments = ()):
         'Resonators': resonators,
         'Frequency schedule': schedule,
         'Photon lifetime [us]': _range_text(ov.get('photon_tau_us'),
-                                            '{:.0f}'),
+                                            '{:.0f}')
+        + (' (rate flag)' if ov.get('photon_rate_flag') else ''),
         'HEE lifetime [us]': _range_text(ov.get('hee_tau_us'), '{:.0f}'),
         'Sxx at 10 Hz [1/Hz]': _range_text(ov.get('sxx_cn_10hz'), '{:.2g}'),
         'Report generated': manifest.get('built', '')}

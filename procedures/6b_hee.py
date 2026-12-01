@@ -17,7 +17,7 @@ import numpy as np
 from citkid import daq_layout as dl
 from citkid.pipeline import hee_finder as cf
 from citkid.pipeline import photon_finder as pf
-from citkid.signal.photons import DetectionSettings
+from citkid.signal.photons import PPM, DetectionSettings
 from citkid.qt_compat import set_theme
 
 ################################################################################
@@ -46,11 +46,13 @@ HEE_MIN_MULT = 3
 # Tail fits
 HMIN = 0.
 HMAX = 1000.
-LEVEL = 10.
-FIT_S = 4.e-3
+LEVEL = None
+LEVEL_FRAC = 0.15
+LEVEL_MIN = 1.
+FIT_S = 9.e-3
 FIT_START_S = None
-PRE_S = 0.5e-3
-POST_S = 5.e-3
+PRE_S = 1.e-3
+POST_S = 9.e-3
 SEARCH_S = 0.3e-3
 HIGHPASS_HZ = 10.
 
@@ -346,6 +348,43 @@ def workers():
     from citkid.parallel import resolve_workers
     return resolve_workers(N_WORKERS)
 
+def level_from_photons(root, ph_name, frac, floor = 0.):
+    """
+    Take the tail level from a photon result: ``frac`` of the median
+    photon height of its tones (``h_ph``, or the mean photon's height
+    for a result without it), so the HEE tails are fitted from the
+    same height as the photon tails; at least ``floor``, so small
+    photons do not put the level into the noise.
+
+    Parameters:
+    root (zarr.Group): the store root.
+    ph_name (str): the photon result (``photons/<name>``).
+    frac (float): the fraction (``LEVEL_FRAC``).
+    floor (float): the lowest level, kHz/GHz (``LEVEL_MIN``). Default 0.
+
+    Returns:
+    level (float): the level, kHz/GHz.
+    source (str): the result's path.
+
+    Raises:
+    KeyError: without that photon result (set ``LEVEL`` instead).
+    """
+    if pf.PHOTONS_GROUP not in root or ph_name not in root[pf.PHOTONS_GROUP]:
+        raise KeyError(f'LEVEL = None takes the tail level from photons/'
+                       f'{ph_name}, which does not exist: run '
+                       '6a_find_photons.py on this run, name a photon '
+                       'result with PHOTONS_NAME, or set LEVEL (kHz/GHz)')
+    grp = root[pf.PHOTONS_GROUP][ph_name]
+    h = np.asarray(grp['h_ph'][:], dtype = float) if 'h_ph' in grp \
+        else np.asarray(grp['amp_ph'][:], dtype = float) * PPM
+    if 'bad' in grp:
+        h = h[~np.asarray(grp['bad'][:], dtype = bool)]
+    h = h[np.isfinite(h)]
+    if not len(h):
+        raise KeyError(f'photons/{ph_name} has no photon heights to take '
+                       'the tail level from: set LEVEL (kHz/GHz)')
+    return max(float(frac) * float(np.median(h)), float(floor)), grp.path
+
 def main(args):
     """
     Fit the HEE tails of the chosen timestreams, or list them.
@@ -382,8 +421,16 @@ def main(args):
         data = pf.TimestreamData(
             root, ts, DS, DetectionSettings(highpass_hz = HIGHPASS_HZ),
             max_bytes = MEMORY_GB * 1e9)
+        level, level_from = LEVEL, None
+        if level is None:
+            level, level_from = level_from_photons(
+                root, args.photons if args.photons else name, LEVEL_FRAC,
+                LEVEL_MIN)
+            print(f'Tail level {level:.3g} kHz/GHz: {LEVEL_FRAC:g} of the '
+                  f'median photon height of {level_from}, at least '
+                  f'{LEVEL_MIN:g}')
         thresholds = cf.TailThresholds(hmin = HMIN, hmax = HMAX,
-                                       level = LEVEL, fit_s = FIT_S,
+                                       level = level, fit_s = FIT_S,
                                        fit_start_s = FIT_START_S)
         window = interactive
         taken_from = None
@@ -438,7 +485,9 @@ def main(args):
                            mode)
         grp.attrs.update(dl.to_jsonable(dict(
             calibration = ts['cal'], continued_from = continued,
-            thresholds_from = taken_from)))
+            thresholds_from = taken_from,
+            level_frac = None if LEVEL is not None else LEVEL_FRAC,
+            level_from = level_from)))
         save_notes(grp, args.notes)
         report(ts, results, events)
         out[name] = dict(results = results, events = events,

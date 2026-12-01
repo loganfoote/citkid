@@ -184,6 +184,23 @@ def test_window_thresholds(qapp, tones):
     assert win.thresholds.tau_skip == 3 and win.thresholds.tau_fit_s == 1e-3
     assert 'tau_skip' not in win.thresholds.overrides.get(11, {})
     assert win.tau_of(0)[2] == round(1e-3 / DT) and len(calls) == n_calls
+    # A start fraction: the fit begins where the pulse has fallen to it
+    assert win.tau_start_box.value() == 0.
+    win.tau_start_box.setValue(0.5)
+    win.tau_fit_box.setValue(1000.)
+    win.fit_scope_all.setChecked(True)
+    win.apply_fit()
+    assert win.thresholds.tau_start_frac == 0.5
+    assert 'from 0.5 of the peak' in win.pulse_plot.titleLabel.text
+    res = win.results[win.rows[0]]
+    start = win._fit_start(res, win.thresholds.for_tone(win.res_idxs[0]))
+    assert start > res['p'] and win.tau_of(0)[2] == len(res['template']) \
+        - start
+    win.tau_start_box.setValue(0.)
+    win.tau_fit_box.setValue(1.)
+    win.fit_scope_all.setChecked(True)
+    win.apply_fit()
+    assert win.thresholds.tau_start_frac is None
     # The overview: histograms over the tones, limits at the data's edges
     # at first, then where the lines go; the tones outside are listed and
     # can be the only ones in the tone list; a click selects a tone
@@ -287,9 +304,11 @@ def test_window_failed_tone(qapp, tones):
 def test_thresholds_for_tone():
     th = Thresholds(hmin = 0.4, overrides = {3: dict(hmax = 2.)})
     assert th.for_tone(3) == dict(hmin = 0.4, hmax = 2., init_hmax = 3.,
-                                  tau_skip = 2, tau_fit_s = 1e-3)
+                                  tau_skip = 2, tau_fit_s = 1e-3,
+                                  tau_start_frac = None)
     assert th.for_tone(4) == dict(hmin = 0.4, hmax = 1.6, init_hmax = 3.,
-                                  tau_skip = 2, tau_fit_s = 1e-3)
+                                  tau_skip = 2, tau_fit_s = 1e-3,
+                                  tau_start_frac = None)
     assert th.to_dict()['overrides'] == {'3': dict(hmax = 2.)}
     copy = dataclasses.replace(th, overrides = dict(th.overrides))
     copy.overrides[5] = dict(hmin = 1.)

@@ -51,7 +51,9 @@ run's name (`_set<s>` with several tone sets); when it exists, a popup offers to
 | Optimal filter | Template from the selected pulses, noise spectrum away from them; heights in kHz/GHz (x × 1e6); pulses in [`HMIN`, `HMAX`] make the next template, `OF_ITERATIONS` times; `HMIN_FALSE_FRAC` chooses `HMIN` automatically |
 | Isolation | Only isolated pulses enter a template: none within the template length, none within the filter length of a pulse above `HMAX` |
 | Coincidences | Per tone write, a pulse within `COINC_WIN` samples of another tone's pulse is coincident; pulses down to `COINC_NSIGMA` filter sigma count |
-| Photons | The mean photon pulse averages the uncoincident pulses in the height window; its lifetime is fit from `TAU_SKIP` samples after the maximum over `TAU_FIT_S` |
+| Photons | Each tone's photon height h_ph is the mode of its height histogram within [`HMIN`, `HMAX`]; the mean photon pulse averages the isolated, uncoincident pulses within `H_WINDOW_FRAC` of h_ph (the partial-energy continuum and pile-ups left out), over `TEMPLATE_PRE_S` before to `TEMPLATE_POST_S` after the peak, each with its own baseline. The pulses near h_ph give the tone's photon rate |
+| Decay fit | A single exponential with a free offset from where the mean pulse has fallen to `TAU_START_FRAC` of its peak (0.15: the tail, which gives the small-signal lifetime; the early decay is faster) to the end of the window (`TAU_FIT_S = None`), or from `TAU_SKIP` samples after the peak over `TAU_FIT_S` with `TAU_START_FRAC = None` |
+| Lit tones | With `DARK_NAME`, a tone whose photon rate is below `LIT_MIN_RATIO` times its rate in that dark result is unlit: saved as such and left out of the lifetime summaries (its "photons" would be background events) |
 | High-energy events | Events seen by at least `HEE_MIN_MULT` tones, with each tone's pulse height |
 
 `HMAX` keeps large pulses out of the template and mean pulse only; every
@@ -74,7 +76,7 @@ the buttons. Right, for the selected tone (or all tones together):
 |---|---|
 | Set a threshold | Drag a line, type in a box, click a histogram (moves the nearer line), or drag on the snippet (sets `HMIN` and `HMAX` from the drag's bottom and top) |
 | Apply | Rerun (Ctrl+R): to this tone (its own values) or to all tones (the global values; the scope goes back to this tone). A tone shows `*` once reviewed: given its own values, or looked at and left; apply to all does not count |
-| Decay fit | Skip and length boxes, Apply fit (Ctrl+F), this tone or all; no detection, so immediate |
+| Decay fit | Skip, start fraction and length boxes, Apply fit (Ctrl+F), this tone or all; no detection, so immediate. A start fraction above 0 begins the fit where the pulse has fallen to it, else the skipped samples after the peak |
 | Move | A / D, Prev / Next (pending thresholds are applied first) |
 | Units | Heights in kHz/GHz or photons (each tone's mean photon) |
 | Revert | Ctrl+D puts the script's thresholds back on the tone |
@@ -124,7 +126,7 @@ by `citkid.pipeline.photon_finder.migrate_results(root)`.
 |---|---|
 | `CALIBRATION_NAME` | Calibration to use when a sweep has several, by name or `ts_cal` index (`None`: each timestream's own) |
 | `TIMESTREAMS` | Timestream: result name, e.g. `{0: 'dark_dec6', 'dark1': None}`. The timestream is an index as listed or a run name (every tone set of its latest run); the name is the result's, `_set<s>` added when the run has several tone sets, or `None` for the run's name. Empty: list the timestreams |
-| `REFERENCE_NAME`, `REUSE` | A saved result to reuse (its name), and `'settings'` or `'filter'` |
+| `REFERENCE_NAME`, `REUSE` | A saved result to reuse (its name), and `'settings'` (its height thresholds; the decay fit stays this script's) or `'filter'` |
 | `INTERACTIVE` | Check the thresholds in the window |
 | `TONES_BEFORE_WINDOW` | Tones detected before the window opens (`None`: all). The others are listed "not run" and run when selected, when thresholds are applied to all tones, or with the window's thresholds when it closes |
 | `WINDOW_FIRST_ONLY` | Open the window on the first chosen timestream only; the others take its result as the reference (`REUSE`) |
@@ -134,9 +136,12 @@ by `citkid.pipeline.photon_finder.migrate_results(root)`.
 | `OF_ITERATIONS` | Rounds of optimal filtering: each round builds the template and filter from the pulses the last one found in the height window |
 | `HMIN`, `HMAX` | Height window of single photons, kHz/GHz |
 | `HMIN_FALSE_FRAC`, `HMIN_AUTO_MAX` | Choose `HMIN` automatically (`None`: fixed), up to this height |
-| `TEMPLATE_PRE_S`, `TEMPLATE_POST_S` | Template before and after the maximum, s |
+| `TEMPLATE_PRE_S`, `TEMPLATE_POST_S` | Averaging window before and after the maximum, s (1 and 9 ms: the whole tail, and the isolation window) |
+| `H_WINDOW_FRAC` | (low, high) fractions of each tone's photon height within which pulses are averaged and counted (`None`: the `HMIN` to `HMAX` window) |
 | `FILTER_POST_S` | The filter uses this much of the template after the maximum, s |
-| `TAU_SKIP`, `TAU_FIT_S` | Decay fit: samples skipped after the maximum, fit length, s |
+| `TAU_START_FRAC` | The decay fit begins where the mean pulse has fallen to this fraction of its peak (`None`: `TAU_SKIP` samples after it) |
+| `TAU_SKIP`, `TAU_FIT_S` | Decay fit: samples skipped after the maximum (without a start fraction), fit length, s (`None`: to the end of the window) |
+| `DARK_NAME`, `LIT_MIN_RATIO` | A dark photon result on the same tuning, and the rate ratio a tone needs over it to count as lit (`None`: every tone counts as lit) |
 | `HIGHPASS_HZ` | Cutoff of the highpass (a running median) applied to x before the detection, to remove drifts, Hz |
 | `COINC_NSIGMA`, `COINC_WIN` | Coincidences: pulses counted (filter sigma), window (± samples) |
 | `HEE_MIN_MULT` | Fewest tones that must see an event for it to count as high-energy |
@@ -204,10 +209,10 @@ hee/<name>/          attrs: run, tone set, calibration, events,
 | `PHOTONS_NAME` | Photon result to take the events from (`None`: this timestream's) |
 | `TRIG_NSIGMA`, `COINC_WIN`, `HEE_MIN_MULT` | Triggers: threshold (noise sigma), largest gap within an event (samples), fewest tones |
 | `HMIN`, `HMAX` | Peak height window of the pulses fitted, kHz/GHz |
-| `LEVEL` | A tail begins where the pulse falls below this, kHz/GHz |
-| `FIT_S` | Length of the exponential fit of the mean tail, from its alignment point, s |
+| `LEVEL`, `LEVEL_FRAC`, `LEVEL_MIN` | A tail begins where the pulse falls below `LEVEL`, kHz/GHz; `None`: `LEVEL_FRAC` of the median photon height of the photon result (`PHOTONS_NAME`, or this run's), so the HEE and photon tails are fitted from the same height, but at least `LEVEL_MIN` (1 kHz/GHz: lower levels sit in the noise) |
+| `FIT_S` | Length of the exponential fit of the mean tail, from its alignment point, s (9 ms: to the end of the window) |
 | `FIT_START_S` | Where the fit of the mean tail begins, s after the alignment point (`None`: after the latest peak within `SEARCH_S`) |
-| `PRE_S`, `POST_S` | Snippet before and after an event, s |
+| `PRE_S`, `POST_S` | Snippet before and after an event, s (1 and 9 ms, as the photon averaging window) |
 | `SEARCH_S` | Each tone's pulse peak is looked for within this time after the event, s |
 | `HIGHPASS_HZ` | Cutoff of the highpass applied to x before the fits, to remove drifts, Hz |
 

@@ -101,6 +101,13 @@ class DetectionSettings:
         before its pre-maximum part ends. Default 3.
     tau_skip (int): the decay-time fit of a mean pulse (``fit_tau``)
         starts this many samples after its maximum. Default 2.
+    tau_start_frac (float or None): the decay fit begins where the mean
+        pulse has fallen to this fraction of its peak (``tail_fit_start``)
+        rather than ``tau_skip`` samples after it. Default None.
+    h_window_frac (tuple or None): (low, high) fractions of each tone's
+        photon height ``photon_height`` within which the pulses are
+        averaged and counted (``average_pulse``), e.g. (0.75, 1.3).
+        Default None: the ``hmin`` to ``hmax`` window.
     tau_fit_s (float or None): the fit covers this long after its start,
         s. Default 1 ms. None: the whole template after the maximum.
     block (int): samples per processing block. Default 2**22.
@@ -123,6 +130,8 @@ class DetectionSettings:
     baseline_gap: int = 3
     tau_skip: int = 2
     tau_fit_s: Optional[float] = 1e-3
+    tau_start_frac: Optional[float] = None
+    h_window_frac: Optional[tuple] = None
     block: int = 2 ** 22
 
 # Filter heights and thresholds are x times this: parts per million of the
@@ -1045,8 +1054,50 @@ def hee_events(results, win, min_mult = 3):
                 h = h[rows], x = h[rows] / PPM, raw = raw[rows])
     return events, hits
 
+def photon_height(h, hmin, hmax, nbins = 40, min_pulses = 5):
+    """
+    Estimate a tone's photon height: the mode of the height histogram of
+    the pulses in the height window (a smoothed histogram's peak).
+
+    Parameters:
+    h (np.array): pulse heights (``cand_h``), kHz/GHz.
+    hmin, hmax (float): the height window.
+    nbins (int): histogram bins over the window. Default 40.
+    min_pulses (int): fewest pulses for an estimate. Default 5.
+
+    Returns:
+    h_ph (float): the mode, kHz/GHz (NaN with too few pulses).
+    """
+    h = np.asarray(h, dtype = float)
+    inside = h[(h >= hmin) & (h <= hmax)]
+    if inside.size < min_pulses:
+        return np.nan
+    counts, edges = np.histogram(inside, bins = nbins, range = (hmin, hmax))
+    smooth = np.convolve(counts, np.ones(3) / 3., mode = 'same')
+    k = int(np.argmax(smooth))
+    return float(0.5 * (edges[k] + edges[k + 1]))
+
+def tail_fit_start(avg, p, frac):
+    """
+    Find where the decay fit of a mean pulse begins: the first sample at
+    or after its maximum where it has fallen to ``frac`` of the maximum.
+
+    Parameters:
+    avg (np.array): mean pulse (positive-going).
+    p (int): index of its maximum.
+    frac (float): the fraction, e.g. 0.15.
+
+    Returns:
+    start (int): the sample, or -1 if the pulse never falls that far.
+    """
+    y = np.asarray(avg, dtype = float)
+    if not len(y) or not y[int(p)] > 0:
+        return -1
+    below = np.flatnonzero(y[int(p):] <= float(frac) * y[int(p)])
+    return -1 if not len(below) else int(p) + int(below[0])
+
 def average_pulse(d, res, mult = None, max_mult = 1, gap = 3,
-                  isolated = True):
+                  isolated = True, window_frac = None, h_ph = None):
     """
     Average the photon pulses of one tone: the events in the height window
     whose coincidence multiplicity is at most ``max_mult``, and that are
@@ -1062,6 +1113,12 @@ def average_pulse(d, res, mult = None, max_mult = 1, gap = 3,
     max_mult (int): largest multiplicity kept. Default 1 (no other tone).
     gap (int): baseline gap (``build_template``). Default 3.
     isolated (bool): If True (default), only the isolated events.
+    window_frac (tuple or None): (low, high) fractions of ``h_ph`` taken
+        as the height window instead of ``res['hmin']`` to
+        ``res['hmax']``. Default None.
+    h_ph (float or None): the tone's photon height (``photon_height``),
+        for ``window_frac``. Default None: found from ``res['cand_h']``;
+        with no estimate the hmin to hmax window is used.
 
     Returns:
     avg (np.array): mean pulse in units of d, sign-corrected, baseline
@@ -1073,7 +1130,13 @@ def average_pulse(d, res, mult = None, max_mult = 1, gap = 3,
         separate study.
     """
     idx, h = res['cand_idx'], res['cand_h']
-    ok = (h >= res['hmin']) & (h <= res['hmax'])
+    lo, hi = res['hmin'], res['hmax']
+    if window_frac is not None:
+        if h_ph is None:
+            h_ph = photon_height(h, res['hmin'], res['hmax'])
+        if np.isfinite(h_ph):
+            lo, hi = window_frac[0] * h_ph, window_frac[1] * h_ph
+    ok = (h >= lo) & (h <= hi)
     coinc = np.zeros(len(idx), bool) if mult is None else \
         np.asarray(mult) > max_mult
     if isolated:
@@ -1087,12 +1150,14 @@ def average_pulse(d, res, mult = None, max_mult = 1, gap = 3,
 ################################################################################
 ###################################### Tau #####################################
 ################################################################################
-def fit_tau(avg, p, dt, n_skip = 2, fit_s = None):
+def fit_tau(avg, p, dt, n_skip = 2, fit_s = None, start = None):
     """
     Fit A exp(-t / tau) + B to the decay of a mean pulse after its maximum:
     from ``n_skip`` samples after the maximum (where the pulse's rise and
-    the filter's ringing are over) over the next ``fit_s`` seconds (at
-    least 4 samples), so a long, flat tail doesn't weigh on the fit.
+    the filter's ringing are over), or from ``start``, over the next
+    ``fit_s`` seconds (at least 4 samples), so a long, flat tail doesn't
+    weigh on the fit; or to the end without ``fit_s``, with the free
+    offset B taking the tail's level.
 
     Parameters:
     avg (np.array): mean pulse (positive-going).
@@ -1101,14 +1166,18 @@ def fit_tau(avg, p, dt, n_skip = 2, fit_s = None):
     n_skip (int): samples after the maximum to skip. Default 2.
     fit_s (float or None): length of the fit, s. Default None: the whole
         template after the maximum.
+    start (int or None): the first fitted sample (``tail_fit_start``),
+        in place of ``p + n_skip``. Default None.
 
     Returns:
     tau (float): decay time in s (NaN if the fit fails).
     popt (np.array): (A, tau, B), with t = 0 at the first fitted sample
-        (``p + n_skip``) (NaN if the fit fails).
+        (``p + n_skip``, or ``start``) (NaN if the fit fails).
     n_fit (int): samples fitted (0 if the fit fails).
     """
-    y_all = np.asarray(avg[p + int(n_skip):], float)
+    first = int(p) + int(n_skip) if start is None or int(start) < 0 \
+        else int(start)
+    y_all = np.asarray(avg[first:], float)
     if y_all.size < 4 or not y_all[0] > 0:
         return np.nan, np.full(3, np.nan), 0
     # Fit in units of the first point: x pulses are ~1e-6, too small for

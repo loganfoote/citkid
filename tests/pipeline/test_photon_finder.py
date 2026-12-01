@@ -104,3 +104,25 @@ def test_list_timestreams_keeps_each_tuning_apart(tmp_path, monkeypatch):
         assert ts['run'] == 'ts0'
         assert pf.result_name(ts, listed) == name
     assert 'tune1 ts0' in pf.describe_timestreams(listed)
+
+
+def test_thresholds_start_fraction_round_trip():
+    """
+    The decay fit's start fraction travels with the thresholds, per tone
+    and globally, and old saved values without it load.
+    """
+    th = pf.Thresholds(hmin = 1., hmax = 3., init_hmax = 3.,
+                       tau_start_frac = 0.15)
+    th.set_fit(7, 2, None, 0.2)
+    th.set_fit(8, 3, 1e-3)
+    assert th.for_tone(7)['tau_start_frac'] == 0.2
+    assert th.for_tone(8)['tau_start_frac'] == 0.15
+    assert th.for_tone(9)['tau_start_frac'] == 0.15
+    back = pf.Thresholds.from_dict(th.to_dict())
+    assert back.tau_start_frac == 0.15 and \
+        back.for_tone(7)['tau_start_frac'] == 0.2
+    old = pf.Thresholds.from_dict(dict(hmin = 1., hmax = 3., init_hmax = 3.))
+    assert old.tau_start_frac is None and old.for_tone(1)['tau_skip'] == 2
+    th.set_fit_all(2, 1e-3)
+    assert th.tau_start_frac is None and \
+        'tau_start_frac' not in th.overrides.get(7, {})
