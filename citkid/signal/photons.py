@@ -1212,3 +1212,96 @@ def fit_tau(avg, p, dt, n_skip = 2, fit_s = None, start = None):
     if popt is None:
         return np.nan, np.full(3, np.nan), 0
     return float(popt[1]), popt * np.array([scale, 1., scale]), n
+
+################################################################################
+############################## NEP from photons ################################
+################################################################################
+H_PLANCK = 6.62607015e-34
+C_LIGHT = 2.99792458e8
+
+def photon_energy(wavelength):
+    """
+    Return a photon's energy.
+
+    Parameters:
+    wavelength (float): wavelength, m.
+
+    Returns:
+    e_ph (float): energy, J.
+    """
+    return H_PLANCK * C_LIGHT / float(wavelength)
+
+def fit_height_peak(h, lo, hi, nbins = 120, nsig = 2.5, n_iter = 2):
+    """
+    Fit a Gaussian to the single-photon peak of a height histogram:
+    the heights in [lo, hi] are binned, the fit starts from their
+    median and 1.4826 times the median absolute deviation, and in each
+    round only the bins within ``nsig`` sigma of the current peak are
+    fitted, so the pile-up tail below the peak and a shoulder above it
+    stay out of the width.
+
+    Parameters:
+    h (np.array): pulse heights (e.g. ``cand_h``), kHz/GHz.
+    lo, hi (float): the height window.
+    nbins (int): bins over the window. Default 120.
+    nsig (float): fit width in sigma. Default 2.5.
+    n_iter (int): fit rounds. Default 2.
+
+    Returns:
+    mu (float): the peak's centre, kHz/GHz.
+    sigma (float): its width, kHz/GHz.
+    hist (tuple): (centres, counts, popt) with popt = (amplitude, mu,
+        sigma) of the Gaussian, for plotting.
+
+    Raises:
+    ValueError: with fewer than 10 heights in the window, or fewer than
+        4 bins to fit.
+    RuntimeError: if the fit does not converge.
+    """
+    h = np.asarray(h, dtype = float)
+    h = h[(h >= lo) & (h <= hi)]
+    if h.size < 10:
+        raise ValueError(f'{h.size} heights in the window: too few')
+    mu = float(np.median(h))
+    sigma = float(1.4826 * np.median(np.abs(h - mu)))
+    if not sigma > 0:
+        sigma = max(0.05 * mu, (hi - lo) / nbins)
+    edges = np.linspace(lo, hi, int(nbins) + 1)
+    counts, _ = np.histogram(h, edges)
+    x = 0.5 * (edges[1:] + edges[:-1])
+    popt = None
+    for _ in range(int(n_iter)):
+        m = (x > mu - nsig * sigma) & (x < mu + nsig * sigma) & (counts > 0)
+        if m.sum() < 4:
+            raise ValueError(f'{int(m.sum())} bins within {nsig:g} sigma '
+                             'of the peak: too few to fit')
+        popt = curve_fit(
+            lambda t, a, m_, s: a * np.exp(-0.5 * ((t - m_) / s) ** 2),
+            x[m], counts[m], p0 = [counts[m].max(), mu, sigma],
+            sigma = np.sqrt(counts[m]))[0]
+        mu, sigma = float(popt[1]), float(abs(popt[2]))
+    return mu, sigma, (x, counts, popt)
+
+def photon_nep(sigma_frac, tau, wavelength):
+    """
+    Return the NEP of a detector whose single-photon energy resolution is
+    a fraction of the photon energy: for white noise, an exponential
+    pulse and a matched filter, sigma_E = NEP sqrt(tau), so NEP =
+    sigma_frac E_ph / sqrt(tau). Referenced to the power absorbed at
+    the wavelength (the pair-breaking efficiency at it is in the
+    responsivity); to another wavelength, scale by the ratio of the
+    pair-breaking efficiencies.
+
+    Parameters:
+    sigma_frac (float): the resolution as a fraction of the photon
+        energy (the histogram's sigma over its mean, or the filter noise
+        over the mean).
+    tau (float): the pulse decay time, s.
+    wavelength (float): the photons' wavelength, m.
+
+    Returns:
+    nep (float): W/rtHz (NaN without a positive tau).
+    """
+    if not np.isfinite(tau) or tau <= 0:
+        return np.nan
+    return float(sigma_frac) * photon_energy(wavelength) / np.sqrt(tau)

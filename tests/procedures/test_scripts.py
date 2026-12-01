@@ -222,6 +222,7 @@ def test_vna_view_script(monkeypatch, tmp_path):
     '1_vna_sweep.py', '2_find_resonances.py', '3_tune.py',
     '4a_stream.py', '4b_stream_batch.py',
     '5_calibrate_streams.py', '6a_find_photons.py', '6b_hee.py',
+    '6e_nep_photons.py',
     '6c_psds.py',
     'archive_store.py',
     'vna_view.py', 'store_browser.py'])
@@ -3280,3 +3281,108 @@ def test_06_tail_recipe(photon_store, monkeypatch, capsys):
     for name in ('recipe_dark', 'recipe_lit'):
         del root[f'photons/{name}']
     del root['hee/recipe_hee']
+
+
+def test_06e_nep_photons(photon_store, monkeypatch, capsys):
+    """
+    The NEP from a photon result's height histograms: per tone the
+    peak width, the filter-noise floor and the NEP at both wavelengths,
+    saved with the histograms; the window's fit values and bad marks
+    are kept and continued; a result is in the report.
+    """
+    import citkid.pipeline.interactive.nep_histograms as nh
+    from citkid.pipeline import nep_photons as npx
+    from citkid.pipeline import photon_finder as pf
+    from citkid.signal import photons as ph
+    path, _ = photon_store
+    argv = ['--store', str(path)]
+    if 'dark0_set0' not in pf.list_results(dl.open_store(path)):
+        m6 = load_script('6a_find_photons.py')
+        monkeypatch.setattr(m6, 'TIMESTREAMS', {0: None})
+        m6.main(m6.parse_args(argv + ['--no-gui']))
+    m = load_script('6e_nep_photons.py')
+    monkeypatch.setattr(m, 'PHOTONS', {})
+    assert m.main(m.parse_args(argv)) is None
+    assert 'Set PHOTONS' in capsys.readouterr().out
+    windows = []
+
+    def fake_window(ctx, results, fits, refit, settings, title = '',
+                    ui_scale = 1., root = None, stage = ''):
+        """
+        Stand in for the window: refit one tone with other values and
+        mark another bad.
+        """
+        windows.append(stage)
+        rows = sorted(ctx)
+        fits.set_fit(ctx[rows[0]]['res_idx'], 60, 2.)
+        results.update(refit([rows[0]], fits))
+        fits.set_bad(ctx[rows[1]]['res_idx'], 'bad fit')
+        if root is not None:
+            dl.add_tone_mark(root, ctx[rows[1]]['res_idx'], 'bad', 'bad fit',
+                             stage)
+        return fits, results
+
+    monkeypatch.setattr(nh, 'run_nep_histograms', fake_window)
+    monkeypatch.setattr(m, 'PHOTONS', {'dark0_set0': 'nep0'})
+    monkeypatch.setattr(m, 'WAVELENGTH_NM', 1550.)
+    monkeypatch.setattr(m, 'TARGET_WAVELENGTH_UM', 25.)
+    monkeypatch.setattr(m, 'MIN_PULSES', 10)
+    out = m.main(m.parse_args(argv))
+    assert windows == ['nep_photons/nep0'] and list(out) == ['nep0']
+    text = capsys.readouterr().out
+    assert 'nep_photons/nep0:' in text and 'NEP at 25 um, histogram' in text
+    root = dl.open_store(path)
+    g = root['nep_photons/nep0']
+    assert g.attrs['photons'] == 'photons/dark0_set0'
+    assert g.attrs['settings']['eta_pb'] == 0.1 and g.attrs['scale'] == \
+        pytest.approx(0.1 / 0.3)
+    assert g.attrs['e_ph'] == pytest.approx(ph.photon_energy(1550e-9))
+    n = len(g['res_idxs'][:])
+    nep = g['nep_hist_target'][:]
+    good = np.isfinite(nep)
+    assert good.sum() >= n - 1
+    np.testing.assert_allclose(nep[good], g['nep_hist'][:][good] * 0.1 / 0.3)
+    assert (g['nep_noise'][:][good] > 0).all()
+    np.testing.assert_allclose(
+        g['nep_hist'][:][good],
+        g['sigma_frac'][:][good] * ph.photon_energy(1550e-9)
+        / np.sqrt(g['tau'][:][good]))
+    assert (g['sigma_frac'][:][good] > 0).all() and \
+        (g['sigma_frac'][:][good] < 1.).all()
+    assert g['nbins'][:][0] == 60 and g['fit_nsigma'][:][0] == 2.
+    assert (g['nbins'][:][1:] == 120).all()
+    assert g['bad'][:].tolist() == [False, True] + [False] * (n - 2)
+    assert list(g['bad_reason'][:])[1] == 'bad fit'
+    assert g['hist_x'].shape[0] == n and np.isfinite(g['hist_popt'][:][0]).all()
+    assert set(dl.bad_tones(root, 'nep_photons/nep0')) == {
+        int(g['res_idxs'][:][1])}
+    # Without the window a saved result is skipped; --continue keeps the
+    # fits and marks; --overwrite starts afresh
+    assert m.main(m.parse_args(argv + ['--no-gui'])) == {}
+    assert 'exists: skipped' in capsys.readouterr().out
+    monkeypatch.setattr(nh, 'run_nep_histograms',
+                        lambda *a, **k: (a[2], a[1]))
+    out = m.main(m.parse_args(argv + ['--continue']))
+    g = dl.open_store(path)['nep_photons/nep0']
+    assert g['nbins'][:][0] == 60 and g['bad'][:][1]
+    assert g.attrs['continued_from'] == 'nep_photons/nep0'
+    out = m.main(m.parse_args(argv + ['--overwrite', '--no-gui']))
+    g = dl.open_store(path)['nep_photons/nep0']
+    assert (g['nbins'][:] == 120).all()
+    # The store's bad mark of the stage stays a bad fit
+    assert g['bad'][:][1] and g.attrs['continued_from'] is None
+    assert 'tones estimated' in npx.describe_result(g)
+    # The table and figure, and the device page's section
+    from citkid.pipeline import site
+    t = npx.result_table(root, g)
+    assert len(t) == n and 'nep_hist_target' in t
+    import matplotlib
+    matplotlib.use('Agg')
+    fig = npx.figure(root, g, 'nep0')
+    assert fig.axes
+    inv = site.inventory(dl.open_store(path))
+    it = inv['nep_photons'][0]
+    assert it['name'] == 'nep0' and it['n_good'] >= n - 2 and \
+        it['nep_median'] > 0
+    assert 'NEP from photons' in str(site._taken_table(inv))
+    del dl.open_store(path, mode = 'a')['nep_photons/nep0']

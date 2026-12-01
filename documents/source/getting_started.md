@@ -27,6 +27,7 @@ noise spectra. Run them in this order:
 | 13 | `6b_hee.py`: lifetimes from HEEs | Timestream analysis |
 | 14 | `6c_psds.py`: noise spectra | Timestream analysis |
 | 15 | `6d_nep.py` (for a blackbody series, instead of 5 and 6c): NEP from the series | NEP |
+| 15b | `6e_nep_photons.py` (after 6a): NEP from the single-photon pulse-height histograms | NEP |
 | 16 | `7_report_site.py`: browsable pages of every device | Report |
 
 # The environment

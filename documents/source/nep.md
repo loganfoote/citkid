@@ -1,6 +1,6 @@
 ---
-title: "NEP from a blackbody series"
-subtitle: "6d_nep"
+title: "NEP"
+subtitle: "6d_nep, 6e_nep_photons"
 ---
 
 # Overview
@@ -15,6 +15,7 @@ spectra itself, in place of `5_calibrate_streams.py` and
 | Script | What it does | Saves |
 |---|---|---|
 | `6d_nep.py` | NEP from a blackbody series: calibration, IQ fits, spectra, responsivity and photon-noise fits, with a review window | `nep/<name>` |
+| `6e_nep_photons.py` | NEP from the single-photon pulse-height histograms of a photon result (`6a_find_photons.py`), with a review window | `nep_photons/<name>` |
 
 # 6d_nep.py: NEP from a blackbody series
 
@@ -90,3 +91,72 @@ nep/<name>/             attrs: points, calibration, psd, freq_hz, nu,
 
 `--name`, `--tuning name`, `--cal name`, `--overwrite`, `--no-gui`,
 `--notes`.
+
+# 6e_nep_photons.py: NEP from photon pulse heights
+
+After `6a_find_photons.py`. A photon absorbed at t = 0 is a power
+impulse, so with white noise and a matched filter the energy
+resolution of single photons and the pulse decay time give the NEP:
+$\mathrm{NEP} = \sigma_E / \sqrt{\tau}$. Per tone of the photon
+result (`PHOTONS`: photon result name to result name):
+
+| Step | What it does |
+|---|---|
+| Heights | The single-photon candidates of the tone in the height window of the optimal filter (multiplicity 1), in kHz/GHz, from the photon result's pulse table |
+| Peak fit | A Gaussian fitted to the single-photon peak of their histogram (`NBINS` bins over the window, starting from the median and MAD, within `FIT_NSIGMA` of the peak, twice), so the pile-up tail below the peak and a shoulder above it stay out of the width; $\mu_h$, $\sigma_h$ |
+| Resolution | $\sigma_h / \mu_h$ as a fraction of the photon energy $hc / \lambda$ (`WAVELENGTH_NM`); the optimal filter's noise `sigma_y` over $\mu_h$ gives the readout floor |
+| NEP | $(\sigma_h / \mu_h)\, E_\mathrm{ph} / \sqrt{\tau}$ with the photon result's lifetime (its tail fit), referenced to the power absorbed at `WAVELENGTH_NM`; at `TARGET_WAVELENGTH_UM` times `ETA_PB` / `TARGET_ETA_PB`, the ratio of the pair-breaking efficiencies |
+| Left out | Tones marked bad in the photon result, unlit tones, tones with fewer than `MIN_PULSES` single-photon pulses (a fit on a few pulses is far too wide), tones whose fit fails; fits marked bad in the window |
+
+The histogram estimate is an upper estimate: drift, pile-up, position
+dependence and timing jitter widen the peak beyond the noise. The
+filter-noise value is the floor; the NEP lies between them. The
+photon-rate flag of the photon result applies: at high rates the
+lifetime is shortened by optical loading.
+
+## The window
+
+Tone list (`*` reviewed, `x` bad fit), the histogram on a log scale
+with the Gaussian and the height window, the mean photon pulse with
+the fitted exponential, and the numbers. Bins and fit width boxes,
+Apply (Ctrl+R) to this tone or all; B marks the fit bad with a reason
+(again to clear), N adds a note, O opens the overview (histograms of
+the NEP at the target, the width over the mean, and the photon rate,
+with review limits; the boxes above the list show only the flagged
+tones, with or without the bad ones), A / D move. Running again on a
+saved result continues from its fits and marks (`--continue`), or
+overwrites it (`--overwrite`).
+
+```text
+nep_photons/<name>/     attrs: photons, run, tone set, settings
+                        (wavelengths, efficiencies, bins, fit width),
+                        fits (overrides, bad marks, limits), scale, e_ph
+                        per tone: res_idxs, status, n_events, mu_h,
+                        sigma_h, sigma_frac, noise_frac, sigma_e_mev,
+                        nep_hist, nep_noise, nep_hist_target,
+                        nep_noise_target, tau, rate, pileup_frac,
+                        nbins, fit_nsigma, bad, bad_reason, hist_x,
+                        hist_counts, hist_popt
+```
+
+The report shows each result in a "NEP from photons" section: the NEP
+of every tone against frequency and the array histograms at both
+wavelengths, the medians, and a per-tone CSV.
+
+## Settings
+
+{{settings:6e_nep_photons.py}}
+
+| Setting | Meaning |
+|---|---|
+| `PHOTONS` | Photon result name: result name (`None`: the same name); empty: list the photon results |
+| `WAVELENGTH_NM`, `ETA_PB` | Wavelength of the photons measured, nm, and the pair-breaking efficiency at it |
+| `TARGET_WAVELENGTH_UM`, `TARGET_ETA_PB` | Wavelength the NEP is estimated for, um, and the pair-breaking efficiency at it |
+| `INTERACTIVE` | Check the histogram fits in the window |
+| `NBINS` | Histogram bins over the height window |
+| `FIT_NSIGMA` | The Gaussian is fitted within this many sigma of the peak |
+| `MIN_PULSES` | Fewest single-photon pulses a tone needs for an estimate (100: about 13% scatter on the width) |
+
+## Command line
+
+`--continue`, `--overwrite`, `--no-gui`, `--notes`.

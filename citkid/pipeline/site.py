@@ -33,6 +33,7 @@ from .. import daq_layout as dl
 from ..parallel import map_in_pool, resolve_workers
 from ..vna import report as vreport
 from . import hee_finder as cf
+from . import nep_photons as npx
 from . import photon_finder as pf
 from . import psds
 from . import report as treport
@@ -611,6 +612,31 @@ def inventory(root):
                         item['rate_median'] > treport.RATE_FLAG_PER_S
             items.append(item)
         inv[kind] = items
+    items = []
+    for name in npx.list_results(root):
+        g = root[f'{npx.GROUP}/{name}']
+        s = _attr(g, 'settings', {}) or {}
+        item = dict(name = name, path = g.path,
+                    created = _attr(g, 'created', ''),
+                    in_report = dl.in_report(g), notes = _attr(g, 'notes', ''),
+                    photons = _attr(g, 'photons'), run = _attr(g, 'run'),
+                    run_name = _attr(g, 'name'),
+                    wavelength_nm = s.get('wavelength_nm'),
+                    target_wavelength_um = s.get('target_wavelength_um'),
+                    complete = 'res_idxs' in g and 'nep_hist_target' in g)
+        if item['complete']:
+            nep = np.asarray(g['nep_hist_target'][:], float)
+            bad = np.asarray(g['bad'][:], bool)
+            ok = np.isfinite(nep) & ~bad
+            item.update(n_tones = int(len(nep)), n_bad = int(bad.sum()),
+                        n_good = int(ok.sum()),
+                        nep_median = float(np.median(nep[ok]))
+                        if ok.any() else None,
+                        nep_noise_median = float(np.median(np.asarray(
+                            g['nep_noise_target'][:], float)[ok]))
+                        if ok.any() else None)
+        items.append(item)
+    inv['nep_photons'] = items
     groups = []
     for p in dl.list_indices(root, psds.PREFIX):
         g = root[dl.set_name(p, psds.PREFIX)]
@@ -1645,6 +1671,14 @@ def _taken_table(inv, attachments = None):
                            f"{_fmt(it.get('tau_median_us'))} us"
                            + (', RATE FLAG' if it.get('rate_flag') else '')
                            if it['complete'] else 'saved incompletely')))
+    for it in inv['nep_photons']:
+        rows.append(dict(
+            kind = 'NEP from photons', path = it['path'],
+            created = it['created'], name = it['name'], notes = it['notes'],
+            details = (f"{it.get('n_good')} tones, {it.get('n_bad')} fits "
+                       f"bad, median NEP {_fmt(it.get('nep_median'))} "
+                       f"W/rtHz at {it.get('target_wavelength_um')} um"
+                       if it['complete'] else 'saved incompletely')))
     for g in inv['psds']:
         rows.append(dict(kind = 'Noise spectra', path = g['path'],
                          created = g['created'], name = g.get('name') or '',
@@ -1683,6 +1717,7 @@ def _taken_items(inv):
     items.extend(inv['calibrations'])
     items.extend(inv['photons'])
     items.extend(inv['hee'])
+    items.extend(inv.get('nep_photons', []))
     items.extend(inv['psds'])
     return items
 
@@ -1997,6 +2032,19 @@ def build_device(root, out_root, force = False, dpi = FIG_DPI,
                    if it.get('in_report', True)],
         hee = [it['name'] for it in inv['hee'] if it.get('in_report', True)],
         groups = [g['p'] for g in inv['psds'] if g.get('in_report', True)])
+    for it in inv['nep_photons']:
+        if not it['complete'] or not it.get('in_report', True):
+            continue
+        g = root[it['path']]
+        key = f"nep_photons_{it['name']}"
+        fig = npx.figure(root, g, it['name'])
+        path = os.path.join(fig_dir, f"{device}_{key}.png")
+        fig.savefig(path, dpi = dpi, bbox_inches = 'tight')
+        plt.close(fig)
+        ts_paths[key] = path
+        csv = os.path.join(fig_dir, f"{device}_{key}.csv")
+        npx.result_table(root, g).to_csv(csv, index = False)
+        ts_paths[key + '_csv'] = csv
     for key, path in list(ts_paths.items()) + [
             (f'vna{k}_{n}', p) for k, d in vna_paths.items()
             for n, p in d.items()]:
@@ -2180,6 +2228,33 @@ def build_device(root, out_root, force = False, dpi = FIG_DPI,
         if kind == 'photons':
             inner = rate_flag_html(inv[kind]) + inner
         body.append(section_html(title, inner))
+    items = []
+    for it in reversed(inv['nep_photons']):
+        key = f"nep_photons_{it['name']}"
+        if not it.get('in_report', True):
+            items.append(_left_out(f"{it['name']} ({it['created']})",
+                                   it['notes'], it['path']))
+            continue
+        if key not in ts_paths:
+            continue
+        items.append(dict(
+            label = f"{it['name']} ({it['created']})",
+            notes = it['notes'], path = it['path'],
+            figures = [_rel(ts_paths[key], out_dir)],
+            text = f"from {it['photons']} (run {it['run']}, "
+            f"{it['run_name']}): {it['wavelength_nm']} nm photons scaled to "
+            f"{it['target_wavelength_um']} um; {it.get('n_good')} tones, "
+            f"{it.get('n_bad')} fits marked bad; median NEP "
+            f"{_fmt(it.get('nep_median'))} W/rtHz from the histogram width "
+            '(an upper estimate), '
+            f"{_fmt(it.get('nep_noise_median'))} from the filter noise "
+            '(the readout floor)',
+            files = [('per-tone CSV', _rel(ts_paths[key + '_csv'],
+                                           out_dir))]))
+    if items:
+        body.append(section_html('NEP from photons',
+                                 versions_html('nep_photons', items,
+                                               attachments)))
     items = []
     for g in reversed(inv['psds']):
         key = f"psd{g['p']}"
