@@ -66,8 +66,8 @@ dependencies = [
 cnn = ["torch>=2.13.0"]
 # Running the tests
 dev = ["pytest>=9.0.1", "pytest-asyncio>=1.4.0", "pytest-cov>=7.1.0"]
-# Running the example notebooks
-notebooks = ["jupyterlab>=4.5.0"]
+# Running the example notebooks (ipympl: the %matplotlib widget backend)
+notebooks = ["jupyterlab>=4.5.0", "ipympl>=0.9.7"]
 
 [project.urls]
 "Homepage" = "https://github.com/loganfoote/citkid"
@@ -101,10 +101,13 @@ constraint-dependencies = [
   "paramiko==4.0.0",
   "rfmux==1.4.1",
   "jupyterlab==4.5.0",
+  "ipympl==0.10.0",
+  "torch==2.13.0",
   "pytest==9.0.1",
   "pytest-asyncio==1.4.0",
   "pytest-cov==7.1.0",
 ]
+default-groups = ["dev", "cnn"]
 # Make the lock pick versions that ship wheels for every platform citkid is
 # used on (PyQt5's Qt wheels for Windows stop at 5.15.2, for example).
 required-environments = [
@@ -114,5 +117,8 @@ required-environments = [
 ]
 
 [dependency-groups]
-# Installed by ``uv sync`` by default: the test tools and JupyterLab.
+# Installed by ``uv sync`` by default: the test tools, JupyterLab and
+# PyTorch (the CNN resonance finder); ``uv sync --no-group cnn`` leaves
+# PyTorch out.
 dev = ["citkid[dev,notebooks]"]
+cnn = ["citkid[cnn]"]

@@ -19,6 +19,7 @@ dependencies:
 
   # Notebook environment
   - jupyterlab=4.5.0
+  - ipympl=0.10.0
   - tqdm=4.67.1
   - pandas=2.3.3
 

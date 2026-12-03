@@ -32,10 +32,12 @@ and pinned in `uv.lock`.
 2. Clone this repository: `git clone https://github.com/loganfoote/citkid`
 3. Navigate to the repository directory
 4. Create the environment in `.venv/`, with citkid installed in editable
-   mode plus the test tools and JupyterLab:
+   mode plus the test tools, JupyterLab and PyTorch:
 ```bash
 uv sync
 ```
+   To leave PyTorch out (the CNN resonance finder then needs it installed
+   some other way), run `uv sync --no-group cnn` instead.
 5. Activate the environment so that `python`, `jupyter`, and the
    procedure scripts can import citkid:
 ```bash
@@ -61,20 +63,15 @@ uv run --project /path/to/citkid script.py
 or set `UV_PROJECT=/path/to/citkid` in your shell. Otherwise, activate the
 environment as in step 5.
 
-### The CNN resonance finder (optional)
+### The CNN resonance finder
 The CNN resonance finder (`citkid.vna.res_finder_cnn`), which
 `procedures/2_find_resonances.py` uses by default to find the resonances
-of a full VNA sweep, needs PyTorch. PyTorch is not installed by `uv sync`;
-install it with the `cnn` extra:
-```bash
-uv sync --extra cnn
-```
-Without it, everything else works, but running the CNN finder (the `find`
-step of `2_find_resonances.py`, or `run_res_finder_cnn`) raises an
-`ImportError` saying that the CNN finder needs PyTorch and how to install
-it. Until PyTorch is installed, use the interactive automatic finder
-instead: `2_find_resonances.py --finder auto`. Run `uv sync --extra cnn`
-again after pulling changes, since a plain `uv sync` removes the extra.
+of a full VNA sweep, needs PyTorch, which `uv sync` installs. An
+environment made with `uv sync --no-group cnn` has everything else, but
+running the CNN finder (the `find` step of `2_find_resonances.py`, or
+`run_res_finder_cnn`) raises an `ImportError` saying that the CNN finder
+needs PyTorch; use the interactive automatic finder instead
+(`2_find_resonances.py --finder auto`), or run `uv sync` to add PyTorch.
 
 ## Installation with pip
 1. Clone this repository: `git clone https://github.com/loganfoote/citkid`
@@ -88,7 +85,8 @@ Or, to install in editable mode with the test tools and JupyterLab, run
 python -m pip install --editable ".[dev,notebooks]"
 ```
 Add the `cnn` extra (for example `".[dev,notebooks,cnn]"`) to install
-PyTorch for the CNN resonance finder (see above).
+PyTorch for the CNN resonance finder (see above). The `notebooks` extra
+includes `ipympl`, the `%matplotlib widget` backend of JupyterLab.
 
 ## Installation with conda (legacy)
 `environment.yml` and `environment-cnn.yml` are kept for conda users:

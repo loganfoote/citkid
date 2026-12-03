@@ -13,7 +13,7 @@ resonances (``resolve_close_pairs``); and clear dips in |S21| without a
 usable fit are added as frequency-only resonances
 (``dip_only_resonances``). On 28 held-out real full VNA sweeps reviewed by
 hand, this missed ~1.4% of the resonances and ~2.7% of what it found were
-not on the reviewed lists. Needs PyTorch (``uv sync --extra cnn``, or
+not on the reviewed lists. Needs PyTorch (``uv sync``, or
 ``pip install citkid[cnn]``).
 """
 import os
@@ -32,8 +32,8 @@ from .full_sweep import (
     fit_from_guesses, recover_drifted, rescale_snr_to_sweep
 )
 
-_INSTALL = ("the CNN finder needs PyTorch: run 'uv sync --extra cnn' "
-            "(or 'pip install citkid[cnn]')")
+_INSTALL = ("the CNN finder needs PyTorch: run 'uv sync' (PyTorch is in "
+            "its default groups) or 'pip install citkid[cnn]'")
 
 ################################################################################
 ############################## Analysis functions ##############################

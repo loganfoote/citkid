@@ -40,7 +40,8 @@ source .venv/bin/activate      # macOS and Linux
 .venv\Scripts\activate         # Windows
 ```
 
-The CNN resonance finder needs `uv sync --extra cnn`.
+`uv sync` installs PyTorch for the CNN resonance finder; `uv sync
+--no-group cnn` leaves it out.
 
 # Running the scripts
 
