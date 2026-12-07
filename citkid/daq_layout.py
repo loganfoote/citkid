@@ -1252,6 +1252,58 @@ def set_notes(root, path, text):
     grp.attrs['notes_updated'] = _now()
     return grp
 
+def set_warning(root, path, text):
+    """
+    Set the warning of the store or of one group (attribute
+    ``warning``): a line the report site shows in a red box, apart from
+    the notes, so the reader cannot miss it (e.g. a known problem with
+    the data).
+
+    Parameters:
+    root (zarr.Group): the store root (writable).
+    path (str): the group, e.g. 'photons/dark'; '' for the store itself.
+    text (str): the warning; blank removes it.
+
+    The group's ``notes_updated`` attribute records when (the report site
+    rebuilds a device whose notes or warnings changed).
+
+    Returns:
+    grp (zarr.Group): the group written.
+    """
+    grp = root[path] if path else root
+    if text and text.strip():
+        grp.attrs['warning'] = text.strip()
+    elif 'warning' in grp.attrs:
+        del grp.attrs['warning']
+    grp.attrs['notes_updated'] = _now()
+    return grp
+
+def set_warning(root, path, text):
+    """
+    Set the warning of the store or of one group (attribute
+    ``warning``): a line the report site shows in a red box, apart from
+    the notes, so the reader cannot miss it (e.g. a known problem with
+    the data).
+
+    Parameters:
+    root (zarr.Group): the store root (writable).
+    path (str): the group, e.g. 'photons/dark'; '' for the store itself.
+    text (str): the warning; blank removes it.
+
+    The group's ``notes_updated`` attribute records when (the report site
+    rebuilds a device whose notes or warnings changed).
+
+    Returns:
+    grp (zarr.Group): the group written.
+    """
+    grp = root[path] if path else root
+    if text and text.strip():
+        grp.attrs['warning'] = text.strip()
+    elif 'warning' in grp.attrs:
+        del grp.attrs['warning']
+    grp.attrs['notes_updated'] = _now()
+    return grp
+
 def set_run_notes(root, tuning, n, text):
     """
     Set a timestream run's notes: in the tuning's run list and on each
@@ -1292,13 +1344,15 @@ def notes_entries(root):
         order: ``path`` (the group; a run's first stream group),
         ``label`` ('(store)', the path, or 'ts{n} name' for a run),
         ``kind`` ('store', the group's kind, or 'timestream run'),
-        ``notes`` (str), ``run`` (None, or (tuning, n) for a run),
+        ``notes`` (str), ``warning`` (str: ``set_warning``; '' for a
+        run, which has none), ``run`` (None, or (tuning, n) for a run),
         ``in_report`` (bool, ``in_report``) and ``name`` (str, or None
         for an item without a name: ``item_name``).
     """
     entries = [dict(path = '', label = '(store)', kind = 'store',
-                    notes = str(root.attrs.get('notes') or ''), run = None,
-                    in_report = True, name = None)]
+                    notes = str(root.attrs.get('notes') or ''),
+                    warning = str(root.attrs.get('warning') or ''),
+                    run = None, in_report = True, name = None)]
     groups = []
     for name in root.group_keys():
         g = root[name]
@@ -1308,12 +1362,13 @@ def notes_entries(root):
             groups.append(g)
             groups += [g[sub] for sub in g.group_keys()
                        if sub.startswith('cal')]
-        elif name in ('photons', 'hee', 'nep'):
+        elif name in ('photons', 'hee', 'nep', 'nep_photons'):
             groups += [g[sub] for sub in g.group_keys()]
     for g in groups:
         entries.append(dict(path = g.path, label = g.path,
                             kind = str(g.attrs.get('kind')),
                             notes = str(g.attrs.get('notes') or ''),
+                            warning = str(g.attrs.get('warning') or ''),
                             run = None, in_report = in_report(g),
                             name = item_name(g)))
     for run in stream_runs(root):
@@ -1322,7 +1377,7 @@ def notes_entries(root):
         entries.append(dict(
             path = run['paths'][0], label = f"{run['group']} {run['name']}",
             kind = 'timestream run', notes = str(run.get('notes') or ''),
-            run = (run['tuning'], int(run['run'])),
+            warning = '', run = (run['tuning'], int(run['run'])),
             in_report = in_report(run), name = str(run.get('name') or '')))
     entries[1:] = sorted(entries[1:], key = lambda e: _natural(e['path']))
     return entries
@@ -1334,7 +1389,8 @@ ITEM_KINDS = (
     ('Tunings', r'tune\d+'), ('Calibration sweeps', r'tune\d+/cal\d+'),
     ('Runs', 'run'), ('Stream calibrations', r'ts_cal\d+'),
     ('Photons', r'photons/[^/]+'), ('HEEs', r'hee/[^/]+'),
-    ('Spectra', r'ts_psd\d+'), ('NEP', r'nep/[^/]+'))
+    ('Spectra', r'ts_psd\d+'), ('NEP', r'nep/[^/]+'),
+    ('NEP from photons', r'nep_photons/[^/]+'))
 
 def item_kind(entry):
     """

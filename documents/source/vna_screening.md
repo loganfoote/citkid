@@ -20,7 +20,8 @@ started").
 ```text
 <device>.zarr/
   vna{k}/            full VNA sweep (raw); crs_config/, fres_auto,
-                     fres_manual, res_finder_auto/, full_sweep_fit/
+                     fres_flagged, fres_manual, res_finder_auto/,
+                     full_sweep_fit/
   resonators{k}/     resonator list from vna{k}, used for tuning
 ```
 
@@ -111,7 +112,7 @@ Runs on the latest sweep (or `--sweep k`), without the CRS:
 | Step | What it does | Saves |
 |---|---|---|
 | find | The CNN finder (default; needs PyTorch) or the interactive automatic finder (`--finder auto`) | `fres_auto`, `res_finder_auto/` |
-| manual | Check and edit the list in the manual finder window (`--no-manual` skips it) | `fres_manual` |
+| manual | Check and edit the list in the manual finder window (`--no-manual` skips it). With the CNN, the resonances it is unsure of (weak ones rescued on a modest dip, frequency-only dips, the survivor of a close pair) are red bands; F / D jump between them | `fres_manual` |
 | fit | Fits every resonance (double resonances together) and the gain, and prints a summary | `full_sweep_fit` |
 | resonators | The list for tuning, in ascending frequency: fitted fr, Qr where reliable, span factors Qr / `SPAN_LW`, dip depths | `resonators{k}` |
 

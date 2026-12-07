@@ -544,6 +544,25 @@ def describe_results(root):
 ################################################################################
 ################################### Report #####################################
 ################################################################################
+def same_wavelength(wavelength_nm, target_um, tol = 0.01):
+    """
+    Say whether the photons measured are at the target wavelength, so
+    that the scaled values are the unscaled ones.
+
+    Parameters:
+    wavelength_nm (float): the photons' wavelength, nm.
+    target_um (float): the target wavelength, um.
+    tol (float): relative tolerance. Default 0.01.
+
+    Returns:
+    same (bool): True if within the tolerance.
+    """
+    try:
+        a, b = float(wavelength_nm) * 1e-3, float(target_um)
+    except (TypeError, ValueError):
+        return False
+    return abs(a - b) <= tol * max(abs(b), 1e-30)
+
 def result_table(root, grp):
     """
     Tabulate a saved estimate per tone.
@@ -594,13 +613,17 @@ def figure(root, grp, name = ''):
     fig, axes = plt.subplots(1, 2, figsize = (12, 4))
     ax = axes[0]
     f = good['fres'].to_numpy(dtype = float) / 1e6
-    labels = [(f"{s.get('wavelength_nm')} nm, histogram", 'nep_hist', 'o'),
-              (f"{s.get('wavelength_nm')} nm, filter noise", 'nep_noise',
-               '.'),
-              (f"{s.get('target_wavelength_um')} um, histogram",
+    labels = [(f"{s.get('target_wavelength_um')} um, histogram",
                'nep_hist_target', 's'),
               (f"{s.get('target_wavelength_um')} um, filter noise",
                'nep_noise_target', '.')]
+    if not same_wavelength(s.get('wavelength_nm'),
+                           s.get('target_wavelength_um')):
+        # The photons' own wavelength too, unless it is the target
+        labels = [(f"{s.get('wavelength_nm')} nm, histogram", 'nep_hist',
+                   'o'),
+                  (f"{s.get('wavelength_nm')} nm, filter noise",
+                   'nep_noise', '.')] + labels
     for label, key, marker in labels:
         ax.semilogy(f, good[key], marker, ms = 4, label = label)
     ax.set_xlabel('Frequency (MHz)')

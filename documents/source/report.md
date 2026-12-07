@@ -42,10 +42,11 @@ every item names by path.
 | Page | Contents |
 |---|---|
 | `index.php` | The top page, filled by the web server from the device folders present: wafer, die, store suffix, who did the work, the store's notes, the resonators found, the frequency schedule (range of the resonances found to 1 MHz, with the outliers below and above counted), the photon and HEE lifetimes and Sxx at 10 Hz (1st to 99th percentile, count), and when the report was generated; type under a heading to filter, click one to sort. Each device's row is saved in its `manifest.json` when its report is built, so nothing is computed on the server |
-| `<cooldown>/<device>/index.html` | What was taken (sweeps, tunings, calibration sweeps, runs with their settings, calibrations, results), with notes and store paths; the VNA, tuning (chosen powers), stream calibration (the IQ fits, with `FIT_IQ`), photon, HEE and noise figures (every version in a dropdown, latest first, with its notes); a sortable table of the resonators; the tone marks |
+| `<cooldown>/<device>/index.html` | The setup of the first measurement (the readout chain, the CRS and its modules) as a table at the top; each sweep and tuning lists what differs from it, and the What was taken table notes the differences for the runs. What was taken (sweeps, tunings, calibration sweeps, runs with their settings, calibrations, results), with notes and store paths; the VNA, tuning (chosen powers), stream calibration (the IQ fits, with `FIT_IQ`), photon, HEE and noise figures (every version in a dropdown, latest first, with its notes); a sortable table of the resonators; the tone marks |
 | `<cooldown>/<device>/res/res<r>.html` | One per resonator: its IQ loop at the chosen power, calibration sweep, mean photon and HEE pulses, and spectra; its numbers from every step and result |
 | `<cooldown>/<device>/figures/`, `data/` | The figures (PNG) and tables (CSV) |
 | `<cooldown>/<device>/notes.md` | Written by hand; shown at the top of the device page and never overwritten |
+| warnings | The `warning` attribute of the store (a red box at the top of the device page) or of an item (a red box above its notes), set in the store browser's Notes tab under the notes: for what the reader must not miss, apart from the notes |
 | `<cooldown>/<device>/attachments/` | Files attached in the store browser, by item, linked from the page |
 | `<cooldown>/<device>/comments.json` | Comments added on the served site (a form at the top of the device page, name and text; each comment has edit and delete links); the top page shows their count and the latest one. Never written by the build, kept on overwrite |
 
@@ -83,6 +84,7 @@ without text it lists the notes).
 | `STORE` | The store; `None`: a dialog |
 | `WORK_BY` | Who did the work, e.g. `'AB DAQ + analysis'`; `None`: the dialog, offering the store's saved value (`--by` gives it for one run) |
 | `RES_PAGES` | One page per resonator (about 100 kB each) |
+| `NEP_PHOTONS` | Show the NEP-from-photons results (`6e_nep_photons.py`) on the device page (`--nep-photons` for one run); `False`: left off, even when the store holds them |
 | `SXX_RUN` | The timestream run whose spectra give the Sxx and s-factor values of the resonator table and the top page, e.g. `'dark'`; `None`: the latest spectra of each tone, whatever the run (on a power sweep that is the last point) |
 | `INTERACTIVE` | Open the store browser on its Notes tab first |
 | `INDEX` | Also write the top page (`index.php`) after the device; `--index-only` writes it alone and refreshes every device's saved row |
@@ -98,9 +100,10 @@ rebuilding the pages (then `--index-only` refreshes the top page).
 
 - A photon result whose median rate near the photon height is above
   1.5 per second per tone is flagged: a red warning opens the Photons
-  section, the result's line says RATE FLAG, and the top page's photon
+  section and the NEP from photons section of the estimates made from
+  it, the result's line says RATE FLAG, and the top page's photon
   lifetime cell says "(rate flag)". Optical loading shortens the
-  quasiparticle lifetime, so such a lifetime is not the small-signal
-  one; a run at about 2 photons per second per tone or less gives it.
+  quasiparticle lifetime, so such a lifetime, and an NEP estimated
+  with it, is not the small-signal one.
 - Tones saved as unlit by `6a_find_photons.py` (`DARK_NAME`) are left
   out of the lifetime medians and the per-resonator lifetime column.

@@ -141,6 +141,9 @@ def find(f, z, grp, args):
     else:
         from citkid.vna.res_finder_auto import run_res_finder_auto
         run_res_finder_auto(f, z, grp)
+        # No flags from the automatic finder (nor stale ones of the CNN)
+        if 'fres_flagged' in grp:
+            del grp['fres_flagged']
     if 'res_finder_auto' in grp:
         grp['res_finder_auto'].attrs['kind'] = 'decision'
 
@@ -165,7 +168,14 @@ def manual(f, z, grp, args):
               f"({grp['fres_manual'].shape[0]} resonances)")
         return True
     from citkid.vna.res_finder_manual import run_res_finder_manual
-    fres = run_res_finder_manual(f, z, grp, grp)
+    # The CNN's uncertain resonances, for F / D in the window
+    flagged = None
+    if 'fres_flagged' in grp:
+        fres_auto = grp['fres_auto'][:]
+        flagged = np.isin(fres_auto, grp['fres_flagged'][:])
+        print(f'manual: {int(flagged.sum())} of {len(fres_auto)} '
+              'resonances flagged for a look (F / D in the window)')
+    fres = run_res_finder_manual(f, z, grp, grp, flagged = flagged)
     if fres is None:
         print('manual: cancelled')
         return False

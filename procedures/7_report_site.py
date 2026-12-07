@@ -28,6 +28,7 @@ REPORT_DIR = '~/reports'
 STORE = None
 WORK_BY = None
 RES_PAGES = True
+NEP_PHOTONS = False
 SXX_RUN = None
 INTERACTIVE = True
 INDEX = False
@@ -54,6 +55,9 @@ def parse_args(argv = None):
                    'existing report is rebuilt anyway)')
     p.add_argument('--no-res-pages', action = 'store_true',
                    help = 'skip the resonator pages')
+    p.add_argument('--nep-photons', action = 'store_true',
+                   default = NEP_PHOTONS,
+                   help = 'show the NEP-from-photons results')
     p.add_argument('--sxx-run', default = SXX_RUN,
                    help = 'the timestream run the Sxx values come from '
                    '(default: SXX_RUN, or the latest spectra)')
@@ -205,7 +209,8 @@ def main(args):
                             force = args.force,
                             res_pages = RES_PAGES and not args.no_res_pages,
                             progress = print, sxx_run = args.sxx_run,
-                            n_workers = N_WORKERS)
+                            n_workers = N_WORKERS,
+                            nep_photons = args.nep_photons)
     if INDEX:
         print(f'Site: {site.build_index(args.out)}')
     return [out] if out is not None else []

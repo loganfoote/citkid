@@ -166,6 +166,33 @@ def test_analyze_and_save(tmp_path):
         out['hist_counts'][:][0]).all()
     assert 'tones estimated' in npx.describe_result(out)
     assert 'nep0' in npx.describe_results(root)
+    # The figure: both wavelengths, or the target alone when the photons
+    # are at it
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    grp.attrs['source'] = ''
+    import citkid.pipeline.report as treport
+    monkey = treport.tone_frequencies
+    treport.tone_frequencies = lambda r, g: np.full(4, 1e9)
+    try:
+        fig = npx.figure(root, out, 'nep0')
+        assert len(fig.axes[0].get_lines()) == 4
+        plt.close(fig)
+        out.attrs['settings'] = dict(out.attrs['settings'],
+                                     wavelength_nm = 25000.,
+                                     target_wavelength_um = 25.)
+        fig = npx.figure(root, out, 'nep0')
+        assert len(fig.axes[0].get_lines()) == 2
+        assert all('25.0 um' in l.get_label()
+                   for l in fig.axes[0].get_lines())
+        plt.close(fig)
+    finally:
+        treport.tone_frequencies = monkey
+    assert npx.same_wavelength(25000., 25.) and \
+        npx.same_wavelength(1550., 1.56) and not npx.same_wavelength(1550.,
+                                                                    25.)
+    assert not npx.same_wavelength(None, 25.)
 
 
 def test_window(qapp, tmp_path):

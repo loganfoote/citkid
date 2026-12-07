@@ -139,9 +139,12 @@ nep_photons/<name>/     attrs: photons, run, tone set, settings
                         hist_counts, hist_popt
 ```
 
-The report shows each result in a "NEP from photons" section: the NEP
+The report shows each result in a "NEP from photons" section when
+`7_report_site.py` runs with `NEP_PHOTONS = True` (or `--nep-photons`): the NEP
 of every tone against frequency and the array histograms at both
-wavelengths, the medians, and a per-tone CSV.
+wavelengths (at the target only when the photons are at it), the
+medians, and a per-tone CSV; the photon-rate flag of the photon result
+opens the section in red.
 
 ## Settings
 

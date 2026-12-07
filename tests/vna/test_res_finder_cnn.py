@@ -64,3 +64,23 @@ def test_dip_only_resonances(full_sweep):
         table[np.r_[keep, np.zeros(len(table) - len(acc), bool)]])
     assert len(add) == 1 and abs(add[0] - t['fr'][7]) < 2e4
     assert kind[0] == 'dip' and not capped
+
+
+def test_uncertain_resonances():
+    """
+    The uncertain resonances: rescued on a modest dip, frequency-only
+    dips and merged pairs, among the accepted ones; none for raw
+    candidates.
+    """
+    import pandas as pd
+    from citkid.vna.res_finder_cnn import uncertain_resonances
+    table = pd.DataFrame(dict(
+        fr = [1e9, 2e9, 3e9, 4e9, 5e9, 6e9],
+        accepted = [True, True, True, True, False, True],
+        rescued = [False, True, True, False, True, False],
+        dip_sig = [np.nan, 3., 8., np.nan, 2., np.nan],
+        source = ['cnn', 'classical', 'cnn', 'dip: narrow', 'cnn', 'cnn'],
+        merged = [False, False, False, False, False, True]))
+    np.testing.assert_array_equal(uncertain_resonances(table),
+                                  [2e9, 4e9, 6e9])
+    assert len(uncertain_resonances(pd.DataFrame(dict(fr = [1e9])))) == 0

@@ -220,6 +220,7 @@ def test_vna_view_script(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize('script', [
     '1_vna_sweep.py', '2_find_resonances.py', '3_tune.py',
+    '3_tune_gui.py',
     '4a_stream.py', '4b_stream_batch.py',
     '5_calibrate_streams.py', '6a_find_photons.py', '6b_hee.py',
     '6e_nep_photons.py',
@@ -423,6 +424,7 @@ def test_02_find_resonances(tmp_path, capsys):
     grp = root['vna0']
     assert grp['full_sweep_fit'].attrs['kind'] == 'analysis'
     assert grp.attrs['fres_manual_checked'] is False
+    assert 'fres_flagged' not in grp
     res = dl.load_resonators(path, 0)
     assert len(res['fres_all']) == len(truth)
     np.testing.assert_allclose(res['fres_all'], truth.fr_d,
@@ -1273,6 +1275,17 @@ def test_06_find_photons(photon_store, monkeypatch, capsys):
     assert windows == ['ts0']
     root = dl.open_store(path)
     assert pf.list_results(root) == ['dark0_set0']
+    # A warning on a result and on the store: the Notes tab's entries
+    # carry them for the report
+    w = dl.open_store(path, mode = 'a')
+    dl.set_warning(w, 'photons/dark0_set0', 'laser unstable in this run')
+    dl.set_warning(w, '', 'PT pickup throughout')
+    entries = {e['path']: e for e in dl.notes_entries(dl.open_store(path))}
+    assert entries['photons/dark0_set0']['warning'] == \
+        'laser unstable in this run'
+    assert entries['']['warning'] == 'PT pickup throughout'
+    dl.set_warning(w, '', '')
+    assert 'warning' not in dl.open_store(path).attrs
     g0 = root['photons/dark0_set0']
     assert g0.attrs['calibration'] == 'ts_cal0' and g0.attrs['kind'] == \
         'analysis' and g0.attrs['reference'] is None
@@ -2343,7 +2356,12 @@ def test_08_report_site(photon_store, monkeypatch, capsys, tmp_path):
     # The synthetic photon rates are far above the flag: the Photons
     # section opens with the warning, the result says so, the top page's
     # lifetime cell too
+    # The first measurement's readout as a table at the top, and the
+    # tuning's differences (none here)
+    assert 'Setup of the first measurement, tune0' in page
+    assert '<table class="readout">' in page and '<th>crs</th>' in page
     assert 'class="warn">Photon rate above 1.5 per second' in page
+    assert 'Take a run' not in page
     assert 'RATE FLAG: the lifetime is shortened' in page
     assert page.index('class="warn"') < page.index('RATE FLAG: the')
     rows = m.site.index_rows(str(out), refresh = True)
@@ -3283,7 +3301,7 @@ def test_06_tail_recipe(photon_store, monkeypatch, capsys):
     del root['hee/recipe_hee']
 
 
-def test_06e_nep_photons(photon_store, monkeypatch, capsys):
+def test_06e_nep_photons(photon_store, monkeypatch, capsys, tmp_path):
     """
     The NEP from a photon result's height histograms: per tone the
     peak width, the filter-noise floor and the NEP at both wavelengths,
@@ -3385,4 +3403,149 @@ def test_06e_nep_photons(photon_store, monkeypatch, capsys):
     assert it['name'] == 'nep0' and it['n_good'] >= n - 2 and \
         it['nep_median'] > 0
     assert 'NEP from photons' in str(site._taken_table(inv))
+    # The report leaves the estimate off unless asked
+    out_dir = tmp_path / 'site'
+    dev = site.build_device(str(path), str(out_dir), res_pages = False)
+    page = open(os.path.join(dev, 'index.html'), encoding = 'utf-8').read()
+    assert 'NEP from photons' not in page and 'nep_photons_nep0' not in page
+    dev = site.build_device(str(path), str(out_dir), res_pages = False,
+                            force = True, nep_photons = True)
+    page = open(os.path.join(dev, 'index.html'), encoding = 'utf-8').read()
+    assert 'NEP from photons' in page
     del dl.open_store(path, mode = 'a')['nep_photons/nep0']
+
+
+def test_03_tune_gui(tmp_path, monkeypatch, capsys):
+    """
+    3_tune_gui.py: a full tuning from the resonator list (as
+    3_tune.py), then tunings started from it keeping the powers with
+    the automatic frequency update, sweeping around the powers while
+    keeping the frequencies, and a copy into another store; impossible
+    choices are refused; a tuning is continued where it stopped.
+    """
+    from citkid.crs.sim import simulate_vna_store
+    path = tmp_path / 'sim.zarr'
+    small = dict(f_lo = 1.0e9, f_hi = 1.1e9, n_banks = 1, n_per_bank = 10,
+                 pair_frac = 0.)
+    root, truth = asyncio.run(simulate_vna_store(
+        path, device_kwargs = small, verbose = False))
+    dl.save_resonators(root, 0, truth.fr.values, truth.Qr.values / 5,
+                       'test', Qr = truth.Qr.values)
+    m = load_script('3_tune_gui.py')
+    monkeypatch.setattr(m, 'POWERS', np.array([-60., -55., -50.]))
+    monkeypatch.setattr(m, 'NPOINTS_FINE', 40)
+    monkeypatch.setattr(m, 'NPOINTS_GAIN', 10)
+    calls = []
+
+    def fake_iq_series(datasets, root, xy_fit, y_target, **kwargs):
+        """
+        Stand in for the IQ series window: choose -47 dBm for every tone
+        but the first.
+        """
+        calls.append(('iq', len(datasets)))
+        n = len(np.asarray(datasets[0].res_idxs))
+        chosen = np.full(n, -47.)
+        chosen[0] = np.nan
+        root.require_group('xy_fit').create_array('x_chosen', data = chosen)
+
+    def fake_fqfinder(f, z, fres, qres, res_idxs, zarr_grp, **kwargs):
+        """
+        Stand in for fq_finder: keep every tone but the last.
+        """
+        calls.append(('fq', len(fres)))
+        zarr_grp.create_array('fres_opt', data = fres + 1e3)
+        zarr_grp.create_array('qres_opt', data = qres)
+        rr = np.array([''] * len(fres), dtype = object)
+        rr[-1] = 'bad'
+        arr = zarr_grp.create_array('reject_reason', shape = (len(fres),),
+                                    dtype = str, fill_value = '')
+        arr[:] = rr.astype(str)
+
+    monkeypatch.setattr(m.base, 'run_iq_series', fake_iq_series)
+    monkeypatch.setattr(m.base, 'run_fq_finder', fake_fqfinder)
+    monkeypatch.setattr(m.base, 'ask_make_tones', lambda t: True)
+    argv = ['--store', str(path), '--simulate', '--no-gui']
+    # Impossible choices
+    with pytest.raises(ValueError, match = 'start point'):
+        m.main(m.parse_args(argv + ['--powers', 'keep']))
+    with pytest.raises(ValueError, match = 'start point'):
+        m.main(m.parse_args(argv + ['--frequencies', 'keep']))
+    # A full tuning, as 3_tune.py makes it
+    assert m.main(m.parse_args(argv + ['--tuning', 'first'])) == 0
+    assert calls == [('iq', 3), ('fq', len(truth))]
+    root = dl.open_store(path)
+    t0 = root['tune0']
+    assert t0.attrs['setup']['start'] == 'resonator list'
+    assert t0.attrs['setup']['powers'] == 'sweep'
+    assert t0.attrs['setup']['frequencies'] == 'finder'
+    assert t0.attrs['setup']['fridge_ch'] == m.SETUP['fridge_ch']
+    tones0 = dl.load_tones(t0['tones'])
+    assert len(tones0['fres']) == len(truth) - 1
+    # Again: nothing to do
+    assert m.main(m.parse_args(argv + ['--tuning', 'first'])) == 0
+    assert len(calls) == 2
+    # Keep the powers of tune0, automatic frequency update: the fq sweep
+    # runs at the kept powers, no windows
+    with pytest.raises(ValueError, match = 'copy'):
+        m.main(m.parse_args(argv + ['--tuning', 'copy', '--start-tuning',
+                                    'first', '--powers', 'keep',
+                                    '--frequencies', 'keep']))
+    assert m.main(m.parse_args(argv + ['--tuning', 'kept', '--start-tuning',
+                                       'first', '--powers', 'keep',
+                                       '--frequencies', 'auto'])) == 1
+    assert len(calls) == 2
+    root = dl.open_store(path)
+    t1 = root['tune1']
+    assert t1.attrs['setup']['start'] == 'tune0'
+    assert t1.attrs['setup']['powers'] == 'keep'
+    assert t1.attrs['setup']['frequencies'] == 'auto'
+    assert t1.attrs['ported_powers'] and 'power_sweep' not in t1
+    np.testing.assert_allclose(t1['power_choice/ares'][:], tones0['ares'])
+    np.testing.assert_allclose(t1['tones_init/ares'][:], tones0['ares'])
+    assert 'fq_sweep' in t1 and 'tones' in t1
+    assert 'no window' in capsys.readouterr().out
+    # Sweep around tune0's powers, keep its frequencies: a power sweep
+    # of three offsets per tone, the fits, no fq steps, and the tones at
+    # the start's frequencies with the chosen powers
+    monkeypatch.setattr(m, 'POWER_OFFSETS', np.array([-3., 0., 3.]))
+    assert m.main(m.parse_args(argv + ['--tuning', 'around',
+                                       '--start-tuning', 'first',
+                                       '--powers', 'around',
+                                       '--frequencies', 'keep'])) == 2
+    assert calls[-1] == ('iq', 3) and len(calls) == 3
+    root = dl.open_store(path)
+    t2 = root['tune2']
+    assert t2.attrs['setup']['powers'] == 'around -3, 0, 3 dB'
+    ps = t2['power_sweep']
+    assert ps.attrs['around'] is True and ps.attrs['powers'] == [-3., 0., 3.]
+    assert sorted(dl.list_indices(ps, 'set')) == [0, 1, 2]
+    # Each set's powers are the start's plus its offset
+    a0 = tones0['ares']
+    np.testing.assert_allclose(ps['set0/ares'][:], a0 - 3.)
+    np.testing.assert_allclose(ps['set2/ares'][:], a0 + 3.)
+    assert 'fq_sweep' not in t2
+    t2t = dl.load_tones(t2['tones'])
+    np.testing.assert_allclose(t2t['fres'], t2['tones_init/fres'][:])
+    np.testing.assert_allclose(t2t['ares'], t2['power_choice/ares'][:])
+    assert "start's frequencies" in capsys.readouterr().out
+    # Continuing a tuning keeps its choices: nothing more to do
+    assert m.main(m.parse_args(argv + ['--tuning', 'around'])) == 2
+    assert len(calls) == 3 and 'done already' in capsys.readouterr().out
+    # Another store (made first, as 1_vna_sweep.py would): keeping both
+    # copies the tuning in and makes its tones at once (no sweep)
+    other = tmp_path / 'other.zarr'
+    dl.create_store(other, root.attrs['device'], 'cd2')
+    assert m.main(m.parse_args(['--store', str(other), '--no-gui',
+                                '--tuning', 'moved', '--start-store',
+                                str(path), '--start-tuning', 'first',
+                                '--powers', 'keep', '--frequencies',
+                                'keep'])) == 0
+    o = dl.open_store(other)
+    assert o.attrs['device'] == root.attrs['device']
+    tm = o['tune0']
+    assert tm.attrs['setup']['start'] == f'tune0 of {path}'
+    assert dl.tuning_name(tm) == 'moved'
+    tmt = dl.load_tones(tm['tones'])
+    np.testing.assert_allclose(tmt['fres'], tones0['fres'])
+    np.testing.assert_allclose(tmt['ares'], tones0['ares'])
+    assert len(calls) == 3

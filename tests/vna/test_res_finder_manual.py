@@ -1820,8 +1820,9 @@ def test_markers_are_segment_curves(synthetic_vna_data, tmp_path):
     finder.log_text = QtWidgets.QTextEdit()
     finder.setup_plots()
     assert len(finder.mag_markers) == 6 and len(finder.phase_markers) == 6
-    # Only the marker curves and the data curves are in the plots
-    assert len(finder.plot_mag.listDataItems()) == 2 + 6
+    # Only the marker curves, the flag band and the data curves are in
+    # the plots
+    assert len(finder.plot_mag.listDataItems()) == 2 + 6 + 1
     finder.plot_mag.setXRange(4e9, 8e9, padding = 0)
     finder.update_resonance_markers()
     assert _marker_segments(finder.mag_markers) == 1000
@@ -1869,3 +1870,59 @@ def test_sweep_curves_draw_fast(synthetic_vna_data, tmp_path):
         assert curve.opts['pen'].widthF() <= 1
         assert curve.opts['autoDownsample']
         assert curve.opts['downsampleMethod'] == 'peak'
+
+
+def test_flagged_resonances(synthetic_vna_data, tmp_path):
+    """
+    Flags as a mask or indices become frequencies; the window draws
+    them as bands and overview triangles; F / D center the view on the
+    next / previous flag, keeping its width; without flags the keys
+    only log.
+    """
+    from citkid.vna.res_finder_manual import flag_frequencies
+    f, z = synthetic_vna_data['f'], synthetic_vna_data['z']
+    fres = np.array(synthetic_vna_data['fres_true'], dtype = float)
+    mask = np.zeros(len(fres), dtype = bool)
+    mask[[1, 3]] = True
+    np.testing.assert_array_equal(flag_frequencies(fres, mask),
+                                  np.sort(fres[[1, 3]]))
+    np.testing.assert_array_equal(flag_frequencies(fres, [3, 1]),
+                                  np.sort(fres[[1, 3]]))
+    assert len(flag_frequencies(fres, None)) == 0
+    with pytest.raises(ValueError, match = 'mask'):
+        flag_frequencies(fres, mask[:-1])
+    with pytest.raises(ValueError, match = 'index'):
+        flag_frequencies(fres, [len(fres)])
+    from pyqtgraph.Qt import QtWidgets
+    finder = ManualResFinder(f, z, fres, str(tmp_path / 'r.zarr'),
+                             flagged = fres[[1, 3]])
+    assert finder.flagged.tolist() == sorted(fres[[1, 3]].tolist())
+    # setup_ui is patched out in these tests: build the plots as it does
+    finder.win = ResFinderWindow(finder)
+    finder.log_text = QtWidgets.QTextEdit()
+    finder.setup_plots()
+    assert len(finder.flag_bands) == 2
+    finder.plot_mag.setXRange(fres[1] - 5e6, fres[1] + 5e6, padding = 0)
+    finder.update_flag_bands()
+    assert len(finder.flag_bands[0].getData()[0]) == 2
+    x0, x1 = finder.plot_mag.viewRange()[0]
+    finder.goto_flag(1)
+    y0, y1 = finder.plot_mag.viewRange()[0]
+    assert 0.5 * (y0 + y1) == pytest.approx(finder.flagged[0], rel = 1e-9)
+    assert (y1 - y0) == pytest.approx(x1 - x0, rel = 1e-6)
+    finder.goto_flag(1)
+    y0, y1 = finder.plot_mag.viewRange()[0]
+    assert 0.5 * (y0 + y1) == pytest.approx(finder.flagged[1], rel = 1e-9)
+    finder.goto_flag(-1)
+    y0, y1 = finder.plot_mag.viewRange()[0]
+    assert 0.5 * (y0 + y1) == pytest.approx(finder.flagged[0], rel = 1e-9)
+    assert 'Flag 1 of 2' in finder.log_text.toPlainText()
+    finder.win.close()
+    plain = ManualResFinder(f, z, fres, str(tmp_path / 'p.zarr'))
+    assert len(plain.flagged) == 0
+    plain.win = ResFinderWindow(plain)
+    plain.log_text = QtWidgets.QTextEdit()
+    plain.setup_plots()
+    plain.goto_flag(1)
+    assert 'No flagged resonances' in plain.log_text.toPlainText()
+    plain.win.close()

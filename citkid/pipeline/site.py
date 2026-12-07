@@ -372,6 +372,117 @@ def _attr(grp, key, default = None):
     """
     return grp.attrs.get(key, default)
 
+def _modules_of(grp):
+    """
+    Read the CRS modules an acquisition group used.
+
+    Parameters:
+    grp (zarr.Group): a calibration sweep or stream group (per-module
+        attributes ``..._module<m>``, or ``pass_ncos``), or a VNA sweep
+        (``chunk_modules``).
+
+    Returns:
+    modules (list of int): sorted, [] if unknown.
+    """
+    found = set()
+    if 'chunk_modules' in grp:
+        found |= {int(m) for m in np.asarray(grp['chunk_modules'][:])}
+    for key, value in grp.attrs.items():
+        m = re.fullmatch(r'.*_module(\d+)', key)
+        if m:
+            found.add(int(m.group(1)))
+        if key == 'pass_ncos' and isinstance(value, list):
+            for p in value:
+                found |= {int(k) for k in (p or {})}
+    return sorted(found)
+
+def readout_of(root, setup, groups):
+    """
+    Describe a measurement's readout: its setup (the readout chain) and
+    the CRS and modules it used.
+
+    Parameters:
+    root (zarr.Group): the store root (the CRS serial number).
+    setup (dict or None): the measurement's ``setup`` attribute.
+    groups (list of zarr.Group): its acquisition groups (``_modules_of``;
+        a ``serial_number`` attribute names the CRS).
+
+    Returns:
+    readout (dict): the ``SETUP_KEYS`` and any other setup key, then
+        ``crs`` (serial number) and ``modules``, as text ('' unknown).
+    """
+    out = {k: '' for k in dl.SETUP_KEYS}
+    for k, v in dict(setup or {}).items():
+        out[k] = '' if v is None else str(v)
+    crs = next((g.attrs['serial_number'] for g in groups
+                if 'serial_number' in g.attrs), None)
+    if crs is None:
+        crs = root.attrs.get('crs_serial_number')
+    out['crs'] = '' if crs is None else str(crs)
+    modules = sorted({m for g in groups for m in _modules_of(g)})
+    out['modules'] = ', '.join(str(m) for m in modules)
+    return out
+
+def readout_table_html(readout, title = ''):
+    """
+    Write a measurement's readout as a two-column table.
+
+    Parameters:
+    readout (dict): ``readout_of`` output.
+    title (str): a line above the table. Default ''.
+
+    Returns:
+    html (str): the table ('' without values).
+    """
+    rows = [(k, v) for k, v in readout.items() if str(v)]
+    if not rows:
+        return ''
+    body = ''.join(f'<tr><th>{_esc(k)}</th><td>{_esc(v)}</td></tr>'
+                   for k, v in rows)
+    return ((f'<p class="small">{_esc(title)}</p>' if title else '')
+            + f'<table class="readout">{body}</table>')
+
+def readout_diff(readout, base):
+    """
+    Find how a measurement's readout differs from the first
+    measurement's.
+
+    Parameters:
+    readout (dict or None): ``readout_of`` output.
+    base (dict or None): the first measurement's.
+
+    Returns:
+    diff (list of tuple): (key, this value, first value) over the keys
+        that differ ('' for an unset value).
+    """
+    if not readout or not base:
+        return []
+    keys = list(base) + [k for k in readout if k not in base]
+    clean = lambda d, k: '' if d.get(k) is None else str(d.get(k))
+    return [(k, clean(readout, k), clean(base, k)) for k in keys
+            if clean(readout, k) != clean(base, k)]
+
+def readout_diff_html(readout, base):
+    """
+    Write the table of a measurement's readout differences from the
+    first measurement's, for the top of its block.
+
+    Parameters:
+    readout (dict or None): ``readout_of`` output.
+    base (dict or None): the first measurement's.
+
+    Returns:
+    html (str): the table, or '' when nothing differs.
+    """
+    diff = readout_diff(readout, base)
+    if not diff:
+        return ''
+    body = ''.join(f'<tr><th>{_esc(k)}</th><td>{_esc(v or "(unset)")}</td>'
+                   f'<td>{_esc(b or "(unset)")}</td></tr>' for k, v, b in diff)
+    return ('<table class="readout diff"><tr><th>differs</th>'
+            '<th>this measurement</th><th>first measurement</th></tr>'
+            f'{body}</table>')
+
 def _settings_of(grp):
     """
     Pick the readout settings recorded on an acquisition group.
@@ -491,6 +602,7 @@ def inventory(root):
             k = k, path = g.path, created = _attr(g, 'created', ''),
             notes = _attr(g, 'notes', ''), amplitude = _attr(g, 'amplitude'),
             setup = _attr(g, 'setup'),
+            readout = readout_of(root, _attr(g, 'setup'), [g]),
             fmin = _attr(g, 'fmin'), fmax = _attr(g, 'fmax'),
             n_points = int(g['f'].shape[0]) if 'f' in g else None,
             fit = fit is not None,
@@ -514,6 +626,9 @@ def inventory(root):
             in_report = dl.in_report(t), name = dl.tuning_name(t),
             notes = notes, resonators = _attr(t, 'resonators'),
             setup = _attr(t, 'setup'),
+            readout = readout_of(root, _attr(t, 'setup'),
+                                 [t[c] for c in sorted(t.group_keys())
+                                  if c.startswith('cal')]),
             n_tones = int(len(tones['res_idxs'])) if tones else None,
             n_tone_sets = int(len(np.unique(tones['tone_set'])))
             if tones else None,
@@ -552,8 +667,34 @@ def inventory(root):
                 settings.setdefault(key, value)
         rec['settings'] = settings
         rec['in_report'] = dl.in_report(run)
+        # The run's own groups, its calibration sweep, and the tuning's
+        # calibration sweeps (the CRS and modules it streamed with)
+        groups = [root[p] for p in (run.get('paths') or []) if p in root]
+        if run.get('calibration') and run['calibration'] in root:
+            groups.append(root[run['calibration']])
+        if run.get('tuning') and run['tuning'] in root:
+            t = root[run['tuning']]
+            groups += [t[c] for c in sorted(t.group_keys())
+                       if c.startswith('cal')]
+        rec['readout'] = readout_of(root, run.get('setup'), groups)
         runs.append(rec)
     inv['runs'] = runs
+    # The first measurement's readout: what the page lists at the top,
+    # every other measurement saying how it differs
+    # (at the same time, a sweep before a tuning before a run)
+    measured = [(s['created'], 0, f"vna{s['k']}", s['readout'])
+                for s in sweeps]
+    measured += [(t['created'], 1, t['path'], t['readout'])
+                 for t in tunings]
+    measured += [(r['created'] or '', 2, f"{r['group']} {r['name']}",
+                  r['readout']) for r in runs]
+    measured = [m for m in measured if m[0]]
+    if measured:
+        created, _, label, readout = min(measured)
+        inv['readout_base'] = dict(created = created, label = label,
+                                   readout = readout)
+    else:
+        inv['readout_base'] = None
     cals = []
     for c in dl.list_indices(root, 'ts_cal'):
         g = root[dl.set_name(c, 'ts_cal')]
@@ -624,6 +765,16 @@ def inventory(root):
                     wavelength_nm = s.get('wavelength_nm'),
                     target_wavelength_um = s.get('target_wavelength_um'),
                     complete = 'res_idxs' in g and 'nep_hist_target' in g)
+        src = next((p for p in inv['photons']
+                    if p['path'] == item['photons']), None)
+        item.update(rate_flag = bool(src and src.get('rate_flag')),
+                    rate_median = None if src is None
+                    else src.get('rate_median'))
+        src = next((p for p in inv['photons']
+                    if p['path'] == item['photons']), None)
+        item.update(rate_flag = bool(src and src.get('rate_flag')),
+                    rate_median = None if src is None
+                    else src.get('rate_median'))
         if item['complete']:
             nep = np.asarray(g['nep_hist_target'][:], float)
             bad = np.asarray(g['bad'][:], bool)
@@ -663,6 +814,11 @@ def inventory(root):
                               tuning = e.get('tuning') or '',
                               created = e.get('created', '')))
     inv['marks'] = marks
+    # Every item's warning, for its red box on the page
+    for it in _taken_items(inv):
+        path = str(it.get('path') or '').split(', ')[0]
+        it['warning'] = _attr(root[path], 'warning', '') \
+            if path and path in root else ''
     return dl.to_jsonable(inv)
 
 ################################################################################
@@ -1271,6 +1427,11 @@ pre { background: #f6f6f6; padding: 8px; font-size: 0.85em;
 .wrap { overflow-x: auto; }
 .nav a { margin-right: 16px; }
 .small { font-size: 0.85em; color: #555; }
+table.readout { border-collapse: collapse; margin: 6px 0 10px; }
+table.readout th, table.readout td { border: 1px solid #cfd8e3;
+  padding: 2px 8px; text-align: left; font-size: 0.9em; }
+table.readout th { background: #eef2f7; font-weight: normal; }
+table.readout.diff th { font-weight: bold; }
 .warn { color: #b00020; font-weight: bold; border: 2px solid #b00020;
   background: #fff3f3; padding: 6px 10px; margin: 8px 0; }
 .rate-flag { color: #b00020; font-weight: bold; }
@@ -1546,6 +1707,12 @@ def versions_html(key, items, attachments = None):
     for i, it in enumerate(items):
         parts = [f'<p class="small">store path: <code>{_esc(it.get("path"))}'
                  '</code></p>']
+        if it.get('warning'):
+            parts.append(warning_html(it['warning']))
+        if it.get('warning'):
+            parts.append(warning_html(it['warning']))
+        if it.get('readout_diff'):
+            parts.append(it['readout_diff'])
         if it.get('notes'):
             parts.append(f'<div class="notes">{_esc(it["notes"])}</div>')
         if it.get('text'):
@@ -1614,7 +1781,8 @@ def _taken_table(inv, attachments = None):
         ``name``, ``notes``, ``details``, ``attached`` (HTML links).
     """
     rows = []
-    base = (inv.get('attrs') or {}).get('setup')
+    base = (inv.get('readout_base') or {}).get('readout') \
+        or (inv.get('attrs') or {}).get('setup')
     for s in inv['sweeps']:
         rows.append(dict(kind = 'VNA sweep', path = s['path'],
                          created = s['created'], name = '',
@@ -1623,7 +1791,8 @@ def _taken_table(inv, attachments = None):
                          + (', fit' if s['fit'] else ', not fit')
                          + (f", {s['amplitude']} dBm"
                             if s.get('amplitude') is not None else '')
-                         + setup_note(s.get('setup'), base)))
+                         + setup_note(s.get('readout') or s.get('setup'),
+                                      base)))
     for t in inv['tunings']:
         rows.append(dict(kind = 'Tuning', path = t['path'],
                          created = t['created'], name = '', notes = t['notes'],
@@ -1631,7 +1800,8 @@ def _taken_table(inv, attachments = None):
                          f"{t.get('n_tone_sets') or 0} tone sets; powers "
                          f"{t['powers'][0] if t['powers'] else ''} to "
                          f"{t['powers'][-1] if t['powers'] else ''} dBm"
-                         + setup_note(t.get('setup'), base)))
+                         + setup_note(t.get('readout') or t.get('setup'),
+                                      base)))
         for c in t['cal_sweeps']:
             rows.append(dict(kind = 'Calibration sweep', path = c['path'],
                              created = c['created'],
@@ -1653,7 +1823,7 @@ def _taken_table(inv, attachments = None):
             + ''.join(f', full scale {float(v):.1f} dBm' for v in fs.values())
             + ''.join(f', ADC attenuation {float(v):g} dB'
                       for v in att.values())
-            + setup_note(r.get('setup'), base)))
+            + setup_note(r.get('readout') or r.get('setup'), base)))
     for c in inv['calibrations']:
         rows.append(dict(kind = 'Stream calibration', path = c['path'],
                          created = c['created'], name = '', notes = c['notes'],
@@ -1753,13 +1923,29 @@ def _percentiles(values):
     lo, hi = np.percentile(v, [1, 99])
     return [float(lo), float(hi), int(len(v))]
 
-def rate_flag_html(items):
+def warning_html(text):
     """
-    Write the warning at the top of the Photons section for the results
-    whose photon rate is above ``report.RATE_FLAG_PER_S`` per tone.
+    Write a warning box (the store's or an item's ``warning``
+    attribute).
 
     Parameters:
-    items (list of dict): ``inventory`` photon items.
+    text (str): the warning.
+
+    Returns:
+    html (str): the box, or '' for no text.
+    """
+    text = str(text or '').strip()
+    return f'<p class="warn">{_esc(text)}</p>' if text else ''
+
+def rate_flag_html(items, what = 'lifetimes'):
+    """
+    Write the warning at the top of the Photons (or NEP from photons)
+    section for the results whose photon rate is above
+    ``report.RATE_FLAG_PER_S`` per tone.
+
+    Parameters:
+    items (list of dict): ``inventory`` photon or photon-NEP items.
+    what (str): 'lifetimes' (default) or 'nep': what the flag is about.
 
     Returns:
     html (str): the warning, or '' when no result is flagged.
@@ -1770,11 +1956,14 @@ def rate_flag_html(items):
         return ''
     names = ', '.join(f"{_esc(it['name'])} ({_fmt(it.get('rate_median'))} "
                       '/s)' for it in flagged)
+    ends = {'lifetimes': 'these lifetimes are not the small-signal '
+            'lifetime.',
+            'nep': 'these NEP estimates use a shortened lifetime and are '
+            'not the small-signal NEP.'}
     return (f'<p class="warn">Photon rate above '
             f'{treport.RATE_FLAG_PER_S:g} per second per tone in {names}: '
-            'optical loading shortens the quasiparticle lifetime, so these '
-            'lifetimes are not the small-signal lifetime. Take a run at '
-            'about 2 photons per second per tone or less for that.</p>')
+            f'optical loading shortens the quasiparticle lifetime, so '
+            f'{ends[what]}</p>')
 
 def store_overview(inv, summary):
     """
@@ -1971,7 +2160,7 @@ def _write_res_pages(store, inv, res_idxs, all_res_idxs, out_dir):
 
 def build_device(root, out_root, force = False, dpi = FIG_DPI,
                  res_pages = True, progress = None, sxx_run = None,
-                 n_workers = 1):
+                 n_workers = 1, nep_photons = False):
     """
     Build (or refresh) one device's pages.
 
@@ -1985,6 +2174,9 @@ def build_device(root, out_root, force = False, dpi = FIG_DPI,
     n_workers (int or None): processes writing the resonator pages
         (``parallel.map_in_pool``; a store in memory is written here).
         Default 1: here.
+    nep_photons (bool): If True, the NEP-from-photons results
+        (``nep_photons.GROUP``) get their section, figures and rows.
+        Default False: left off the pages.
     progress (callable or None): called with progress text. Default
         None.
     sxx_run (str or None): the timestream run the resonator table's
@@ -2000,6 +2192,8 @@ def build_device(root, out_root, force = False, dpi = FIG_DPI,
     root = dl.open_store(root)
     say = progress or (lambda text: None)
     inv = inventory(root)
+    if not nep_photons:
+        inv['nep_photons'] = []
     out_dir = os.path.join(os.path.expanduser(out_root), inv['cooldown'],
                            inv['device'])
     manifest_path = os.path.join(out_dir, MANIFEST)
@@ -2104,16 +2298,26 @@ def build_device(root, out_root, force = False, dpi = FIG_DPI,
         with open(notes_path, encoding = 'utf-8') as fh:
             body.append(f'<div class="notes">{_esc(fh.read())}</div>')
     attrs = inv['attrs']
+    if attrs.get('warning'):
+        body.insert(0, warning_html(attrs['warning']))
     if attrs.get(dl.WORK_BY):
         body.insert(0, work_by_html(attrs[dl.WORK_BY]))
-    setup = dl.setup_text(attrs.get('setup'))
     body.append('<p class="small">store '
                 f"<code>{_esc(inv['store_name'] or device)}.zarr</code>; "
                 f"created {_esc(attrs.get('created'))}; CRS "
                 f"{_esc(attrs.get('crs_serial_number'))}, firmware "
                 f"{_esc(attrs.get('firmware_version'))}"
-                + (f'; setup {_esc(setup)}' if setup else '')
                 + f"; page built {_esc(dl._now())}</p>")
+    base = inv.get('readout_base')
+    if base:
+        body.append(readout_table_html(
+            base['readout'],
+            f"Setup of the first measurement, {base['label']} "
+            f"({base['created']}); each later measurement lists what "
+            'differs'))
+    elif attrs.get('setup'):
+        body.append(readout_table_html(
+            readout_of(root, attrs.get('setup'), []), 'Setup'))
     if attrs.get('notes'):
         body.append(f'<div class="notes">{_esc(attrs["notes"])}</div>')
     if attachment_links(attachments, ''):
@@ -2134,6 +2338,8 @@ def build_device(root, out_root, force = False, dpi = FIG_DPI,
             p = vna_paths[s['k']]
             items.append(dict(
                 label = f"vna{s['k']} ({s['created']})", notes = s['notes'],
+                readout_diff = readout_diff_html(
+                    s.get('readout'), (base or {}).get('readout')),
                 text = s['report'], path = s['path'],
                 figures = [_rel(p['plot'], out_dir)],
                 files = [('resonators CSV', _rel(p['csv'], out_dir)),
@@ -2151,6 +2357,8 @@ def build_device(root, out_root, force = False, dpi = FIG_DPI,
             png, csv = tune_figs[name]
             items.append(dict(
                 label = f"{name} ({t['created']})", notes = t['notes'],
+                readout_diff = readout_diff_html(
+                    t.get('readout'), (base or {}).get('readout')),
                 path = t['path'], figures = [_rel(png, out_dir)],
                 text = f"{t.get('n_tones')} tones in {t.get('n_tone_sets')} "
                 f"tone sets; power choice {json.dumps(t['power_choice'])}",
@@ -2242,8 +2450,11 @@ def build_device(root, out_root, force = False, dpi = FIG_DPI,
             notes = it['notes'], path = it['path'],
             figures = [_rel(ts_paths[key], out_dir)],
             text = f"from {it['photons']} (run {it['run']}, "
-            f"{it['run_name']}): {it['wavelength_nm']} nm photons scaled to "
-            f"{it['target_wavelength_um']} um; {it.get('n_good')} tones, "
+            f"{it['run_name']}): {it['wavelength_nm']} nm photons"
+            + ('' if npx.same_wavelength(it['wavelength_nm'],
+                                         it['target_wavelength_um'])
+               else f" scaled to {it['target_wavelength_um']} um")
+            + f"; {it.get('n_good')} tones, "
             f"{it.get('n_bad')} fits marked bad; median NEP "
             f"{_fmt(it.get('nep_median'))} W/rtHz from the histogram width "
             '(an upper estimate), '
@@ -2252,9 +2463,10 @@ def build_device(root, out_root, force = False, dpi = FIG_DPI,
             files = [('per-tone CSV', _rel(ts_paths[key + '_csv'],
                                            out_dir))]))
     if items:
-        body.append(section_html('NEP from photons',
-                                 versions_html('nep_photons', items,
-                                               attachments)))
+        body.append(section_html(
+            'NEP from photons',
+            rate_flag_html(inv['nep_photons'], 'nep')
+            + versions_html('nep_photons', items, attachments)))
     items = []
     for g in reversed(inv['psds']):
         key = f"psd{g['p']}"

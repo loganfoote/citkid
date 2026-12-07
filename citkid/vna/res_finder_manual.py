@@ -36,7 +36,9 @@ _MARKER_STYLES = (
 )
 
 
-def run_res_finder_manual(f, z, fres_initial, zarr_grp, margin_factor = 0.15):
+def run_res_finder_manual(
+    f, z, fres_initial, zarr_grp, margin_factor = 0.15, flagged = None
+):
     """
     Run the interactive manual resonance finder.
     
@@ -50,6 +52,10 @@ def run_res_finder_manual(f, z, fres_initial, zarr_grp, margin_factor = 0.15):
         list.  The resonances are saved as 'fres_manual' in the group.
     margin_factor (float): Y-axis margin factor for auto-scaling.
         Default is 0.15.
+    flagged (array-like or None): the resonances of ``fres_initial`` to
+        check by hand (the finder's uncertain ones): a boolean mask over
+        it, or its indices. Shown as red bands, F / D jump between them.
+        Default None: no flags.
         
     Returns:
     if the user cancels the existing-data dialog:
@@ -64,6 +70,9 @@ def run_res_finder_manual(f, z, fres_initial, zarr_grp, margin_factor = 0.15):
     elif isinstance(fres_initial, zarr.Group):
         fres_initial = fres_initial['fres_auto'][:]
     
+    # The flags as frequencies, before a saved list may replace the
+    # initial one
+    flag_freqs = flag_frequencies(fres_initial, flagged)
     # Resolve zarr_grp to a zarr group to check for existing data
     if isinstance(zarr_grp, (str, os.PathLike)):
         zarr_group = zarr.open_group(str(zarr_grp), mode = 'a')
@@ -84,10 +93,41 @@ def run_res_finder_manual(f, z, fres_initial, zarr_grp, margin_factor = 0.15):
             return None
     
     finder = ManualResFinder(
-        f, z, fres_initial, zarr_grp, margin_factor
+        f, z, fres_initial, zarr_grp, margin_factor, flagged = flag_freqs
     )
     finder.run()
     return np.array(finder.fres)
+
+def flag_frequencies(fres, flagged):
+    """
+    Turn flags over a resonance list into frequencies.
+
+    Parameters:
+    fres (array-like): the resonance frequencies, Hz.
+    flagged (array-like or None): a boolean mask over ``fres``, or
+        indices into it. None: no flags.
+
+    Returns:
+    freqs (np.array): the flagged frequencies, Hz, ascending (empty for
+        None).
+
+    Raises:
+    ValueError: if a mask has the wrong length or an index is out of
+        range.
+    """
+    if flagged is None:
+        return np.zeros(0)
+    fres = np.asarray(fres, dtype = np.float64)
+    flagged = np.asarray(flagged)
+    if flagged.dtype == bool:
+        if len(flagged) != len(fres):
+            raise ValueError(f'the flag mask has {len(flagged)} entries for '
+                             f'{len(fres)} resonances')
+        return np.sort(fres[flagged])
+    idx = flagged.astype(np.int64)
+    if len(idx) and (idx.min() < 0 or idx.max() >= len(fres)):
+        raise ValueError('a flag index is outside the resonance list')
+    return np.sort(fres[idx])
 
 
 
@@ -137,7 +177,8 @@ class ManualResFinder(QtCore.QObject):
     """
     hold_pan_rate = 0.5
 
-    def __init__(self, f, z, fres_initial, zarr_grp, margin_factor = 0.15):
+    def __init__(self, f, z, fres_initial, zarr_grp, margin_factor = 0.15,
+                 flagged = None):
         """
         Initialize the interactive resonance finder for VNA sweep data.
         
@@ -151,8 +192,15 @@ class ManualResFinder(QtCore.QObject):
             the group.
         margin_factor (float): Fraction of data range to add as margin
             when auto-scaling y-axis. Default is 0.15 (15% margin).
+        flagged (array-like or None): frequencies in Hz to check by hand
+            (``flag_frequencies``): red bands on the plots and triangles
+            on the overview; F / D jump between them. Default None: no
+            flags (the keys do nothing).
         """
         super().__init__()
+        self.flagged = np.zeros(0) if flagged is None else \
+            np.sort(np.asarray(flagged, dtype = np.float64))
+        self._flag_k = -1
         # Sort by frequency: the plots and searchsorted assume ascending f.
         # Indexing copies z, so the phase detrend below doesn't modify the
         # caller's array
@@ -526,6 +574,25 @@ class ManualResFinder(QtCore.QObject):
                 plot.addItem(curve, ignoreBounds = True)
                 curves.append(curve)
         
+        # The flagged frequencies: red bands behind the data, as the
+        # markers are drawn (segments in view), and triangles on the
+        # overview
+        self.flag_bands = []
+        for plot in (self.plot_mag, self.plot_phase):
+            band = pg.PlotCurveItem(
+                pen = pg.mkPen(color = (255, 60, 60, 70), width = 12),
+                connect = 'pairs')
+            band.setZValue(-10)
+            plot.addItem(band, ignoreBounds = True)
+            self.flag_bands.append(band)
+        if len(self.flagged):
+            stride = max(1, len(self.f) // 3000)
+            top = float(np.nanmax(self.mag_db[::stride]))
+            self.plot_overview.addItem(pg.ScatterPlotItem(
+                x = self.flagged, y = np.full(len(self.flagged), top),
+                symbol = 't', size = 8, pen = None,
+                brush = pg.mkBrush(255, 60, 60, 220)))
+
         # Connect signals — all plots share the same scene so connect once
         self.plot_mag.scene().sigMouseClicked.connect(self.on_click)
         self.plot_iq.scene().sigMouseClicked.connect(self.on_iq_click)
@@ -574,6 +641,14 @@ class ManualResFinder(QtCore.QObject):
         self.fast_pan_right_action = QtGui.QShortcut(QtGui.QKeySequence("S"),
                                                      self.win)
         self.fast_pan_right_action.activated.connect(self.fast_pan_right)
+
+        # Next / previous flagged frequency
+        self.next_flag_action = QtGui.QShortcut(QtGui.QKeySequence('F'),
+                                                self.win)
+        self.next_flag_action.activated.connect(lambda: self.goto_flag(1))
+        self.prev_flag_action = QtGui.QShortcut(QtGui.QKeySequence('D'),
+                                                self.win)
+        self.prev_flag_action.activated.connect(lambda: self.goto_flag(-1))
 
         # Help shortcut
         self.help_action = QtGui.QShortcut(QtGui.QKeySequence("H"), self.win)
@@ -988,8 +1063,49 @@ class ManualResFinder(QtCore.QObject):
                                   np.tile([y0 - pad, y1 + pad], len(sel)))
                 else:
                     curve.setData([], [])
+        self.update_flag_bands()
         if getattr(self, 'iq_visible', False):
             self.update_iq_plot()
+
+    def update_flag_bands(self):
+        """
+        Redraw the red bands of the flagged frequencies in view (with the
+        markers' margin), as tall as the view.
+        """
+        if not hasattr(self, 'flag_bands') or not len(self.flagged):
+            return
+        x_min, x_max = self.plot_mag.viewRange()[0]
+        span = x_max - x_min
+        sel = self.flagged[(self.flagged >= x_min - 0.5 * span)
+                           & (self.flagged <= x_max + 0.5 * span)]
+        for plot, band in zip((self.plot_mag, self.plot_phase),
+                              self.flag_bands):
+            y0, y1 = plot.viewRange()[1]
+            pad = 10 * (y1 - y0) if y1 > y0 else 1.
+            if len(sel):
+                band.setData(np.repeat(sel, 2),
+                             np.tile([y0 - pad, y1 + pad], len(sel)))
+            else:
+                band.setData([], [])
+
+    def goto_flag(self, step):
+        """
+        Center the view on the next or previous flagged frequency (F and
+        D), keeping the view's width.
+
+        Parameters:
+        step (int): +1 for the next flag, -1 for the previous one.
+        """
+        n = len(self.flagged)
+        if n == 0:
+            self.log('No flagged resonances')
+            return
+        self._flag_k = (self._flag_k + step) % n
+        fq = float(self.flagged[self._flag_k])
+        x0, x1 = self.plot_mag.viewRange()[0]
+        half = 0.5 * (x1 - x0)
+        self.plot_mag.setXRange(fq - half, fq + half, padding = 0)
+        self.log(f'Flag {self._flag_k + 1} of {n}: {fq / 1e6:.5f} MHz')
 
     def on_range_changed(self):
         """
@@ -1443,6 +1559,8 @@ class ManualResFinder(QtCore.QObject):
             "<li><b>Ctrl+S:</b> Save resonances to file</li>"
             "<li><b>Ctrl+Z:</b> Undo last add/remove</li>"
             "<li><b>Q:</b> Toggle IQ (I vs Q) plot</li>"
+            "<li><b>F / D:</b> Next / previous flagged resonance (red "
+            "bands: the finder's uncertain ones)</li>"
             "<li><b>H:</b> Toggle this help panel</li>"
             "</ul>"
             "<p><b>Button:</b></p>"

@@ -324,7 +324,9 @@ class StoreBrowserWindow(QtWidgets.QMainWindow):
                  'or '
                  'make it global (later stages too) or local (its stage only)'),
                 ('Notes', 'Edit the notes of the store, a step, a result or a '
-                 'run (saved by themselves); Rename changes the name of a '
+                 'run (saved by themselves), and the warning of the store, '
+                 'a step or a result (a red box on the report); Rename '
+                 'changes the name of a '
                  'tuning, run, PSD group or result; for a report, the Report '
                  'column leaves unchecked items out of it, and Attach file '
                  'copies a file into the report next to the item')]),
@@ -697,6 +699,28 @@ class StoreBrowserWindow(QtWidgets.QMainWindow):
         self.notes_edit.setPlaceholderText('Notes of the selected item')
         self.notes_edit.textChanged.connect(self._on_notes_edited)
         vbox.addWidget(self.notes_edit)
+        self.warning_edit = QtWidgets.QPlainTextEdit()
+        self.warning_edit.setFixedHeight(50)
+        self.warning_edit.setPlaceholderText(
+            'Warning of the selected item: shown in a red box on the '
+            'report, apart from the notes, for what the reader must not '
+            'miss')
+        self.warning_edit.setStyleSheet(
+            'QPlainTextEdit { border: 2px solid #b00020; }')
+        self.warning_edit.textChanged.connect(self._on_warning_edited)
+        vbox.addWidget(self.warning_edit)
+        self._warning_dirty = {}    # row: edited warning, not saved yet
+        self.warning_edit = QtWidgets.QPlainTextEdit()
+        self.warning_edit.setFixedHeight(50)
+        self.warning_edit.setPlaceholderText(
+            'Warning of the selected item: shown in a red box on the '
+            'report, apart from the notes, for what the reader must not '
+            'miss')
+        self.warning_edit.setStyleSheet(
+            'QPlainTextEdit { border: 2px solid #b00020; }')
+        self.warning_edit.textChanged.connect(self._on_warning_edited)
+        vbox.addWidget(self.warning_edit)
+        self._warning_dirty = {}    # row: edited warning, not saved yet
         self._notes = []            # dl.notes_entries of the store shown
         self._notes_row = None      # the row the editor holds
         self._notes_dirty = {}      # row: edited text, not saved yet
@@ -728,9 +752,11 @@ class StoreBrowserWindow(QtWidgets.QMainWindow):
         for j in range(self._col0 + 2):
             self.notes_table.resizeColumnToContents(j)
         self._notes_dirty = {}
+        self._warning_dirty = {}
         self._notes_row = None
         writable = bool(self.path) and not str(self.path).endswith('.zip')
         self.notes_edit.setReadOnly(not writable)
+        self.warning_edit.setReadOnly(not writable)
         if current is not None and current < len(self._notes):
             self.notes_table.setCurrentCell(current, 0)
         self._notes_loading = False
@@ -753,6 +779,14 @@ class StoreBrowserWindow(QtWidgets.QMainWindow):
             e = self._notes[row]
             self._notes_row = row
             self.notes_edit.setPlainText(e['notes'])
+            # A run has no warning of its own (its notes live in the run
+            # list)
+            self.warning_edit.setPlainText(e.get('warning', ''))
+            self.warning_edit.setEnabled(e['run'] is None)
+            # A run has no warning of its own (its notes live in the run
+            # list)
+            self.warning_edit.setPlainText(e.get('warning', ''))
+            self.warning_edit.setEnabled(e['run'] is None)
             what = 'the store' if e['kind'] == 'store' else e['label']
             text = f'Notes of {what}' + (
                 '' if not self.notes_edit.isReadOnly()
@@ -766,6 +800,8 @@ class StoreBrowserWindow(QtWidgets.QMainWindow):
         else:
             self._notes_row = None
             self.notes_edit.setPlainText('')
+            self.warning_edit.setPlainText('')
+            self.warning_edit.setPlainText('')
             self.notes_label.setText('Select an item to see or edit its '
                                      'notes')
         self.attach_btn.setEnabled(self.site_dir is not None and
@@ -972,6 +1008,28 @@ class StoreBrowserWindow(QtWidgets.QMainWindow):
             return
         self._notes_dirty[self._notes_row] = self.notes_edit.toPlainText()
 
+    def _on_warning_edited(self):
+        """
+        Remember an edit of the shown item's warning, to save later.
+        """
+        if self._notes_loading or self._notes_row is None or \
+                self.warning_edit.isReadOnly() or \
+                not self.warning_edit.isEnabled():
+            return
+        self._warning_dirty[self._notes_row] = \
+            self.warning_edit.toPlainText()
+
+    def _on_warning_edited(self):
+        """
+        Remember an edit of the shown item's warning, to save later.
+        """
+        if self._notes_loading or self._notes_row is None or \
+                self.warning_edit.isReadOnly() or \
+                not self.warning_edit.isEnabled():
+            return
+        self._warning_dirty[self._notes_row] = \
+            self.warning_edit.toPlainText()
+
     def _update_notes_shown(self, entry):
         """
         Carry an item's new notes into the kind tables' and the runs
@@ -1004,10 +1062,17 @@ class StoreBrowserWindow(QtWidgets.QMainWindow):
         Returns:
         saved (list of str): the labels of the items written.
         """
-        if not self._notes_dirty or not self.path:
+        if not (self._notes_dirty or self._warning_dirty) or not self.path:
             return []
         root = dl.open_store(self.path, mode = 'a')
         saved = []
+        for row, text in list(self._warning_dirty.items()):
+            e = self._notes[row]
+            if e['run'] is None:
+                dl.set_warning(root, e['path'], text)
+                e['warning'] = text.strip()
+                saved.append(e['label'])
+        self._warning_dirty = {}
         for row, text in list(self._notes_dirty.items()):
             e = self._notes[row]
             if e['run'] is not None:

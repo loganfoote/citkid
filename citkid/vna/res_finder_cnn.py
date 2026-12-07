@@ -472,6 +472,39 @@ def find_resonances_cnn(
     acc = table[table.accepted.astype(bool)].sort_values('fr')
     return acc.fr.values.astype(float), acc.Qr.values.astype(float), table
 
+def uncertain_resonances(table, weak_sig = 5.):
+    """
+    Pick, from a fit table of ``find_resonances_cnn``, the accepted
+    resonances worth a look by hand: weak ones rescued on a modest dip
+    (``rescued`` with ``dip_sig`` below ``weak_sig``), frequency-only
+    dips (``source`` 'dip: ...'), and the survivors of a close pair
+    (``merged``).
+
+    Parameters:
+    table (pd.DataFrame): the fit table (``find_resonances_cnn``).
+    weak_sig (float): dip significance below which a rescued resonance
+        is uncertain. Default 5.
+
+    Returns:
+    flagged (np.array): their frequencies in Hz, ascending (empty for a
+        table of raw candidates).
+    """
+    if 'accepted' not in table:
+        return np.zeros(0)
+    acc = table[table.accepted.astype(bool)]
+    flag = np.zeros(len(acc), dtype = bool)
+    if 'rescued' in acc:
+        rescued = acc.rescued.astype('boolean').fillna(False).to_numpy(bool)
+        sig = acc.dip_sig.astype(float).to_numpy() if 'dip_sig' in acc \
+            else np.full(len(acc), np.nan)
+        with np.errstate(invalid = 'ignore'):
+            flag |= rescued & ~(sig >= weak_sig)
+    if 'source' in acc:
+        flag |= acc.source.astype(str).str.startswith('dip:').to_numpy()
+    if 'merged' in acc:
+        flag |= acc.merged.astype('boolean').fillna(False).to_numpy(bool)
+    return np.sort(acc.fr.values.astype(float)[flag])
+
 def run_res_finder_cnn(
     f, z, zarr_grp, model = None, model_path = None, threshold = None,
     classical = True, fit_candidates = True, n_workers = None,
@@ -483,9 +516,11 @@ def run_res_finder_cnn(
 
     Writes to ``zarr_grp``: 'fres_auto' (resonance frequencies in Hz, as
     from ``run_res_finder_auto``), 'qres_auto' (their Qr; NaN for
-    frequency-only dips), and a 'res_finder_auto' subgroup whose attributes
-    record the finder ('cnn'), model, settings, the number of resonances
-    found, and the time.
+    frequency-only dips), 'fres_flagged' (the uncertain ones among them,
+    ``uncertain_resonances``, for the manual finder to jump between), and
+    a 'res_finder_auto' subgroup whose attributes record the finder
+    ('cnn'), model, settings, the number of resonances found and flagged,
+    and the time.
 
     Parameters:
     f (np.array): frequencies in Hz.
@@ -526,7 +561,9 @@ def run_res_finder_cnn(
     fres, qres, table = find_resonances_cnn(
         f, z, model, model_path, threshold, classical, fit_candidates,
         n_workers = n_workers, device = device, progress = progress)
-    for name, v in (('fres_auto', fres), ('qres_auto', qres)):
+    flagged = uncertain_resonances(table)
+    for name, v in (('fres_auto', fres), ('qres_auto', qres),
+                    ('fres_flagged', flagged)):
         zarr_grp.create_array(name, data = np.asarray(v, dtype = np.float64),
                               overwrite = True)
     if 'res_finder_auto' in zarr_grp:
@@ -536,6 +573,7 @@ def run_res_finder_cnn(
         finder = 'cnn', model = model_path or model or 'default',
         threshold = threshold, classical = classical,
         fit_candidates = fit_candidates, n_found = len(fres),
+        n_flagged = len(flagged),
         created = time.strftime('%Y-%m-%d %H:%M:%S'),
         runtime_s = round(time.time() - t0, 1))))
     print(f'CNN finder: {len(fres)} resonances ({time.time() - t0:.0f} s); '

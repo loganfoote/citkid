@@ -195,12 +195,15 @@ def report(name, results, fits, ctx, settings):
     ctx (dict): ``nep_photons.tone_context`` output.
     settings (NepSettings): the settings.
     """
-    for key, label in (('nep_hist_target',
-                        f'{settings.target_wavelength_um:g} um, histogram'),
-                       ('nep_noise_target',
-                        f'{settings.target_wavelength_um:g} um, filter noise'),
-                       ('nep_hist',
-                        f'{settings.wavelength_nm:g} nm, histogram')):
+    lines = [('nep_hist_target',
+              f'{settings.target_wavelength_um:g} um, histogram'),
+             ('nep_noise_target',
+              f'{settings.target_wavelength_um:g} um, filter noise')]
+    if not npx.same_wavelength(settings.wavelength_nm,
+                               settings.target_wavelength_um):
+        lines.append(('nep_hist',
+                      f'{settings.wavelength_nm:g} nm, histogram'))
+    for key, label in lines:
         good, n_bad, n_failed = npx.summary(results, fits, ctx, key)
         if key == 'nep_hist_target':
             print(f'{npx.GROUP}/{name}: {len(good)} tones estimated, '

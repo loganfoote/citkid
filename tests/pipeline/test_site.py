@@ -124,3 +124,62 @@ def test_setup_note():
     assert 'warm_amps LNF x2' in text and 'dac_attenuation (unset)' in text
     assert dl.setup_text(base) == 'fridge_ch 3, dac_attenuation 20 dB'
     assert dl.setup_text(None) == ''
+
+
+def test_warning_and_rate_flag_html():
+    """
+    A warning is a red box; the rate flag names the results and what it
+    is about, without advice on what to take.
+    """
+    from citkid.pipeline import site
+    assert site.warning_html('') == '' and site.warning_html(None) == ''
+    assert site.warning_html(' <b>x</b> ') == \
+        '<p class="warn">&lt;b&gt;x&lt;/b&gt;</p>'
+    items = [dict(name = 'a', rate_flag = True, rate_median = 3.2),
+             dict(name = 'b', rate_flag = False, rate_median = 0.5)]
+    html = site.rate_flag_html(items)
+    assert 'a (3.2 /s)' in html and 'b (' not in html
+    assert 'not the small-signal lifetime.</p>' in html
+    assert 'Take a run' not in html
+    nep = site.rate_flag_html(items, 'nep')
+    assert 'not the small-signal NEP.</p>' in nep
+    assert site.rate_flag_html(items[1:]) == ''
+
+
+def test_readout_tables(tmp_path):
+    """
+    A measurement's readout is its setup plus the CRS and modules; the
+    first measurement's is a table, a later one's a table of
+    differences, nothing when alike.
+    """
+    import numpy as np
+    from citkid import daq_layout as dl
+    from citkid.pipeline import site
+    root = dl.create_store(tmp_path / 's.zarr', 'd', 'c', setup = dict(
+        fridge_ch = '3', temperature = '125 mK'))
+    root.attrs['crs_serial_number'] = 45
+    vna = dl.create_group(root, 'vna0', 'raw')
+    vna.attrs['setup'] = dict(fridge_ch = '3', temperature = '125 mK')
+    dl.write_array(vna, 'chunk_modules', np.array([2, 2, 3]))
+    cal = dl.create_group(root, 'cal0', 'raw')
+    cal.attrs.update(dict(serial_number = 46, full_scale_dbm_module2 = 7.,
+                          pass_ncos = [{'4': 5e8}]))
+    first = site.readout_of(root, vna.attrs['setup'], [vna])
+    assert first['fridge_ch'] == '3' and first['crs'] == '45'
+    assert first['modules'] == '2, 3' and first['dac_filters'] == ''
+    second = site.readout_of(root, dict(fridge_ch = '3', temperature = '',
+                                        warm_amps = 'LNF'), [cal])
+    assert second['crs'] == '46' and second['modules'] == '2, 4'
+    html = site.readout_table_html(first, 'Setup of the first measurement')
+    assert 'class="readout"' in html and '<th>modules</th><td>2, 3</td>' \
+        in html and 'dac_filters' not in html
+    diff = site.readout_diff(second, first)
+    assert ('temperature', '', '125 mK') in diff
+    assert ('warm_amps', 'LNF', '') in diff and ('crs', '46', '45') in diff
+    assert all(k != 'fridge_ch' for k, _, _ in diff)
+    html = site.readout_diff_html(second, first)
+    assert 'first measurement' in html and '(unset)' in html
+    assert site.readout_diff_html(dict(first), first) == ''
+    assert site.readout_diff(None, first) == []
+    note = site.setup_note(second, first)
+    assert 'crs 46' in note and 'temperature (unset)' in note

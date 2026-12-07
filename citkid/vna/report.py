@@ -292,6 +292,10 @@ def plot_vna_results(f, y, table, title = '', n_bins = 6000,
     ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f'{v:g}'))
     ax.xaxis.set_minor_formatter(NullFormatter())
     ax.set_xlabel('Frequency (GHz)')
+    # The figure is taller than a screen: every panel keeps its tick
+    # labels, so the frequency can be read without scrolling
+    for other in axs:
+        other.tick_params(axis = 'x', labelbottom = True)
     if len(table):
         # The resonances' range (5% margin): the rest of the sweep is empty
         ax.set_xlim(table.fr.min() / 1.05 / 1e9, table.fr.max() * 1.05 / 1e9)

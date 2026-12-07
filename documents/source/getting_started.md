@@ -17,6 +17,7 @@ noise spectra. Run them in this order:
 | 4 | `vna_view.py` (optional): look at the sweep | VNA screening |
 | 5 | `2_find_resonances.py`: find and fit the resonances | VNA screening |
 | 6 | `3_tune.py`: tone powers and frequencies | Tuning and timestreams |
+| 6b | `3_tune_gui.py` (instead of 3): the same with a setup window: start from an earlier tuning, keep or sweep powers and frequencies | Tuning and timestreams |
 | 7 | `4a_stream.py`: take timestreams in a window | Tuning and timestreams |
 | 8 | `4b_stream_batch.py` (instead of 4a): take timestreams without a window | Tuning and timestreams |
 | 9 | `4c_ts_series.py` (for a series): timestreams at each point of an external parameter (blackbody power, temperature) | Tuning and timestreams |
@@ -150,7 +151,7 @@ right side is about the item selected in any of them:
 | Summary | What the item is and when it was made, its notes, what it was made from and what depends on it (links that select those items); Open in store tree, Reveal folder, Rename... |
 | Attributes | Its attributes as saved; for an array, its shape, dtype, chunks and first values |
 | Tone marks | Every bad mark and note on a tone; Clear mark, Make global and Make local act on the selected bad mark |
-| Notes | The notes of the store and of every item; select a row and edit below (saved when you move on); Rename... |
+| Notes | The notes of the store and of every item; select a row and edit below (saved when you move on); under them the item's warning, shown in a red box on the report for what the reader must not miss; Rename... |
 
 | Left tab | Lists |
 |---|---|

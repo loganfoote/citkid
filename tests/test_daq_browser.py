@@ -175,6 +175,24 @@ def test_window(qapp, store):
     win.tabs.setCurrentIndex(0)
     assert dl.open_store(store).attrs['notes'] == 'cooled on Monday'
     assert dl.list_notes(dl.open_store(store))[0] == ('', 'cooled on Monday')
+    # A warning is kept apart from the notes, on the store or a group,
+    # not on a run
+    win.notes_table.setCurrentCell(3, 0)
+    assert win.warning_edit.isEnabled() and win.warning_edit.toPlainText() \
+        == ''
+    win.warning_edit.setPlainText('tones 3 to 5 saturated')
+    win.notes_table.setCurrentCell(0, 0)
+    assert dl.open_store(store)['tune0'].attrs['warning'] == \
+        'tones 3 to 5 saturated'
+    assert dl.notes_entries(dl.open_store(store))[3]['warning'] == \
+        'tones 3 to 5 saturated'
+    win.notes_table.setCurrentCell(5, 0)
+    assert not win.warning_edit.isEnabled()
+    win.notes_table.setCurrentCell(3, 0)
+    assert win.warning_edit.toPlainText() == 'tones 3 to 5 saturated'
+    win.warning_edit.setPlainText('')
+    win.notes_table.setCurrentCell(0, 0)
+    assert 'warning' not in dl.open_store(store)['tune0'].attrs
     # A run's notes go to its record and its stream group; saved on close
     win.notes_table.setCurrentCell(7, 0)
     win.notes_edit.setPlainText('lights on')

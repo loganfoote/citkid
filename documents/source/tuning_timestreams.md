@@ -14,6 +14,7 @@ series in "NEP", and the pages in "Report". Configure the board with
 | Script | What it does | Saves |
 |---|---|---|
 | `3_tune.py` | Plans the tones, sweeps the power, chooses each tone's power and frequency (two windows) | `tune{k}` |
+| `3_tune_gui.py` | The same steps, chosen in a setup window first: start from a resonator list or an earlier tuning (of this or another store), sweep or keep the powers, sweep or keep the frequencies | `tune{k}` |
 | `4a_stream.py` | Window for calibrating, writing tones, previewing and taking named timestream runs | `ts{n}` |
 | `4b_stream_batch.py` | The same without a window: calibrate, write, take the runs in the settings | `ts{n}` |
 | `4c_ts_series.py` | A series of timestreams over an external parameter (blackbody power, temperature, ...): at each named point, a calibration and the runs | `ts{n}` |
@@ -180,6 +181,46 @@ sweep, fq_finder and tones steps run.
 
 `--modules`, `--tuning name`, `--redo <step>`, `--windows`,
 `--list-windows`, `--port-tune name`, `--no-fq-window`, `--simulate`.
+
+# 3_tune_gui.py: a tuning from three choices
+
+The steps of `3_tune.py` (which it uses), decided in a setup window
+opened first (`SETUP_WINDOW`; `--no-gui` takes the settings):
+
+| Choice | Options |
+|---|---|
+| Start from | Nothing (the plan from a resonator list, as `3_tune.py`); a tuning of this store; a tuning of another store (Another store..., copied in with its resonator list and CRS settings). The list shows each tuning's tones, sets, power range and date |
+| Powers | Sweep `POWERS`; sweep around the start's powers (each tone at its own power plus every offset in `POWER_OFFSETS`); keep the start's |
+| Frequencies and spans | fq sweep and the fq_finder window; fq sweep with the automatic frequency update only; keep the start's |
+| Plan | Resonator list, `MIN_SEP_LW`, `N_CAL_TONES`, modules, the new tuning's name (without a start point) |
+
+Around and keep need a start point. Keeping both the powers and the
+frequencies of a tuning of this store is refused (a copy); of another
+store's tuning it moves the tuning over. A line in the window says
+which steps will run. The choices are saved with the tuning's setup
+(`start`, `powers`, `frequencies`) and show on the report's tuning
+block; a tuning is continued with its own choices, and `--redo` works
+as in `3_tune.py`. `PREDICT` adjusts the start's frequencies, spans
+and powers before they are used.
+
+## Settings
+
+{{settings:3_tune_gui.py}}
+
+| Setting | Meaning |
+|---|---|
+| `SETUP_WINDOW` | Open the setup window for a new tuning (`--no-gui`: the settings below decide) |
+| `START_TUNING`, `START_STORE` | The tuning to start from (name or index; `None`: none) and its store (`None`: this one) |
+| `POWERS_MODE` | `'sweep'`, `'around'` or `'keep'` |
+| `POWER_OFFSETS` | The offsets of a sweep around the start's powers, dB |
+| `FREQUENCIES` | `'finder'`, `'auto'` or `'keep'` |
+| the rest | As in `3_tune.py` |
+
+## Command line
+
+`--modules`, `--tuning name`, `--start-tuning name`, `--start-store
+path`, `--powers`, `--frequencies`, `--no-gui`, `--redo <step>`,
+`--simulate`.
 
 # 4a_stream.py: take timestreams
 
