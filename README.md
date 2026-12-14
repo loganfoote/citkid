@@ -15,14 +15,26 @@ Collection of Kinetic Inductance Detector (KID) data acquisition and analysis co
 
 Example notebooks are in `notebooks/` (the newer ones run on synthetic
 data). Measurement procedure scripts are in `procedures/`, with guides in
-`documents/procedures/` (`getting_started.pdf`: the environment, CRS
-basics, and configuring the board, read first; `vna_screening.pdf`: VNA
-sweeps and resonance finding; `tuning_timestreams.pdf`: tuning,
-timestreams, and photons). Other documents in
-`documents/`: `pipeline_guide.pdf`, `xcal_derivations.pdf`,
-`crs_streaming_format.pdf`, and the derivations for resonator fitting and
-optimal filtering, `res_fitting.pdf` and `optimal_filtering.pdf`. The PDFs
-are built from the Markdown sources in `documents/source/` with
+`documents/procedures/`:
+
+| Document | Covers |
+|---|---|
+| `getting_started.pdf` | The environment, CRS basics, configuring the board (read first) |
+| `vna_screening.pdf` | VNA sweeps and resonance finding (`1_vna_sweep.py`, `2_find_resonances.py`) |
+| `tuning_timestreams.pdf` | Tuning (`3_tune.py`, or `3_tune_gui.py` for a setup window that starts from an earlier tuning), timestreams (`4a`–`4c`), and calibration (`5_calibrate_streams.py`) |
+| `timestream_analysis.pdf` | Photons, high-energy events and noise spectra (`6a`–`6c`); in development |
+| `nep.pdf` | NEP from a blackbody series or from photons (`6d`, `6e`); in development |
+| `report.pdf` | Browsable report pages of every device (`7_report_site.py`); in development |
+
+The procedures through `5_calibrate_streams.py` are stable. The analysis
+procedures (`6a`–`7`) still change from release to release: their
+settings and saved results may not carry over.
+
+Other documents in `documents/`: `pipeline_guide.pdf`,
+`xcal_derivations.pdf`, `crs_streaming_format.pdf`, `primecam.pdf`
+(legacy readout), and the derivations for resonator fitting and optimal
+filtering, `res_fitting.pdf` and `optimal_filtering.pdf`. The PDFs are
+built from the Markdown sources in `documents/source/` with
 `uv run python documents/build_pdfs.py` (needs pandoc and xelatex).
 
 ## Installation with uv (recommended)

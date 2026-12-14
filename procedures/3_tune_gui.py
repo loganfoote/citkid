@@ -1,10 +1,12 @@
 """
-03 (setup): make a tuning from three choices, in a window opened first:
+03 (setup): make a tuning from choices made in a window opened first:
 where to start from (a resonator list, or a tuning of this or another
-store), what to do about the powers (sweep, sweep around the start's,
-keep the start's) and about the frequencies and spans (fq sweep and
-finder, the automatic update only, keep the start's). The steps are
-those of 3_tune.py, which this script uses; saves tune{k}.
+store), what to do about the powers (sweep a list, sweep around the
+starting powers, keep them with an offset), whether to apply PREDICT,
+and what to do about the frequencies and spans (fq sweep and finder,
+the automatic update only, keep the starting ones); each step's other
+settings in a parameters window. The steps are those of 3_tune.py,
+which this script uses; saves tune{k}.
 
 Usage:
     python 3_tune_gui.py --device deviceA --modules 1
@@ -34,8 +36,10 @@ START_TUNING = None
 START_STORE = None
 POWERS_MODE = 'sweep'
 POWER_OFFSETS = np.arange(-6., 7., 3.)
+KEEP_OFFSET = 0.
 FREQUENCIES = 'finder'
 PREDICT = None
+PREDICT_KWARGS = {}
 
 # Plan
 RESONATORS = None
@@ -84,6 +88,16 @@ SHARED = ('TUNING_NAME', 'RESONATORS', 'MIN_SEP_LW', 'PAIRS', 'EDGE_MARGIN',
           'NPOINTS_UPDATE', 'RMV_GAIN_SIMPLE', 'PREDICT', 'SETUP', 'NOTES')
 POWER_MODES = ('sweep', 'around', 'keep')
 FREQUENCY_MODES = ('finder', 'auto', 'keep')
+# The settings each step's parameters window holds
+PARAM_GROUPS = dict(
+    plan = ('PAIRS', 'EDGE_MARGIN', 'STREAM_DEC', 'CAL_MIN_SEP_LW', 'WINDOWS',
+            'FMIN', 'FMAX'),
+    sweeps = ('SHUFFLE', 'SEED', 'NPOINTS_FINE', 'NPOINTS_GAIN',
+              'GAIN_SPAN_FACTOR', 'NSAMPS'),
+    power_fits = ('F_AVG', 'A_FIT_RANGE', 'ANL', 'ARES_LIMITS',
+                  'FALLBACK_NEAREST'),
+    fq_finder = ('FRES_UPDATE_METHOD', 'NPOINTS_UPDATE', 'RMV_GAIN_SIMPLE'),
+)
 
 def load_base():
     """
@@ -176,6 +190,41 @@ def parse_args(argv = None):
     return p.parse_args(argv)
 
 ################################################################################
+def store_path(args):
+    """
+    Return the device store's path (as 3_tune.py).
+
+    Parameters:
+    args (argparse.Namespace): options from ``parse_args``.
+
+    Returns:
+    path (str): ``--store``, or
+        ``<data dir>/<cooldown>/<device>[_<suffix>].zarr``.
+    """
+    return base.store_path(args)
+
+def script_params(args):
+    """
+    Collect the step parameters the setup window can change, from the
+    settings (and the options that override them).
+
+    Parameters:
+    args (argparse.Namespace): options.
+
+    Returns:
+    params (dict): group -> {name: value}: the groups of
+        ``PARAM_GROUPS``, plus ``predict`` (``PREDICT_KWARGS``) when
+        ``PREDICT`` is set.
+    """
+    g = globals()
+    params = {group: {name: g[name] for name in names}
+              for group, names in PARAM_GROUPS.items()}
+    params['plan'].update(WINDOWS = args.windows, FMIN = args.fmin,
+                          FMAX = args.fmax)
+    if PREDICT is not None:
+        params['predict'] = dict(PREDICT_KWARGS)
+    return params
+
 def choices_from(args):
     """
     Collect the setup choices from the settings and options.
@@ -184,14 +233,20 @@ def choices_from(args):
     args (argparse.Namespace): options.
 
     Returns:
-    choices (dict): as ``tune_setup_gui.TuneSetupDialog.read``.
+    choices (dict): as ``tune_setup_gui.TuneSetupDialog.read``, plus
+        ``predict_available`` (``PREDICT`` is set).
     """
     return dict(start_store = args.start_store,
                 start_tuning = args.start_tuning, powers = args.powers,
+                powers_list = [float(v) for v in POWERS],
                 power_offsets = [float(v) for v in POWER_OFFSETS],
+                keep_offset = float(KEEP_OFFSET),
+                predict = PREDICT is not None,
+                predict_available = PREDICT is not None,
                 frequencies = args.frequencies, resonators = args.resonators,
                 min_sep_lw = MIN_SEP_LW, n_cal_tones = N_CAL_TONES,
-                modules = args.modules, name = args.tuning)
+                modules = args.modules, name = args.tuning,
+                params = script_params(args))
 
 def check_choices(choices):
     """
@@ -223,6 +278,10 @@ def check_choices(choices):
                          'tuning of this store makes a copy: choose a sweep')
     if choices['powers'] == 'around' and not len(choices['power_offsets']):
         raise ValueError("POWERS_MODE 'around' needs POWER_OFFSETS")
+    if choices['powers'] == 'sweep' and not len(choices['powers_list']):
+        raise ValueError("POWERS_MODE 'sweep' needs POWERS")
+    if choices.get('predict') and PREDICT is None:
+        raise ValueError('PREDICT is None: nothing to apply')
 
 def apply_choices(choices, args):
     """
@@ -233,10 +292,23 @@ def apply_choices(choices, args):
     choices (dict): the choices.
     args (argparse.Namespace): options (changed in place).
     """
-    global MIN_SEP_LW, N_CAL_TONES, TUNING_NAME
-    MIN_SEP_LW = float(choices['min_sep_lw'])
-    N_CAL_TONES = int(choices['n_cal_tones'])
-    TUNING_NAME = choices.get('name')
+    g = globals()
+    g['MIN_SEP_LW'] = float(choices['min_sep_lw'])
+    g['N_CAL_TONES'] = int(choices['n_cal_tones'])
+    g['TUNING_NAME'] = choices.get('name')
+    if choices['powers'] == 'sweep':
+        g['POWERS'] = np.asarray(choices['powers_list'], dtype = float)
+    g['KEEP_OFFSET'] = float(choices.get('keep_offset') or 0.)
+    params = choices.get('params') or {}
+    for group, names in PARAM_GROUPS.items():
+        for name, value in (params.get(group) or {}).items():
+            if name in names:
+                g[name] = value
+    g['PREDICT_KWARGS'] = dict(params.get('predict') or {})
+    plan = params.get('plan') or {}
+    args.windows = plan.get('WINDOWS', args.windows)
+    args.fmin = plan.get('FMIN', args.fmin)
+    args.fmax = plan.get('FMAX', args.fmax)
     args.resonators = choices.get('resonators')
     if choices.get('modules'):
         args.modules = list(choices['modules'])
@@ -256,8 +328,8 @@ def setup_attrs(choices):
     choices (dict): the choices.
 
     Returns:
-    setup (dict): ``SETUP`` plus ``start``, ``powers`` and
-        ``frequencies``.
+    setup (dict): ``SETUP`` plus ``start``, ``powers``, ``predict``
+        and ``frequencies``.
     """
     start = 'resonator list' if choices.get('start_tuning') is None else \
         (f"{choices['start_tuning']} of {choices['start_store']}"
@@ -266,8 +338,28 @@ def setup_attrs(choices):
     if powers == 'around':
         powers += ' ' + ', '.join(f'{v:g}' for v in
                                   choices['power_offsets']) + ' dB'
+    elif powers == 'keep' and choices.get('keep_offset'):
+        powers += f" {choices['keep_offset']:+g} dB"
+    predict = 'no'
+    if choices.get('predict'):
+        kwargs = choices.get('params', {}).get('predict') or {}
+        predict = 'yes' + (' ' + ', '.join(f'{k} = {v!r}' for k, v in
+                                           kwargs.items()) if kwargs else '')
     return dl.to_jsonable(dict(SETUP, start = start, powers = powers,
+                               predict = predict,
                                frequencies = choices['frequencies']))
+
+def save_parameters(tune, choices):
+    """
+    Save the step parameters a tuning was made with.
+
+    Parameters:
+    tune (zarr.Group): the tuning.
+    choices (dict): the choices (``params``).
+    """
+    params = {group: dict(values) for group, values in
+              (choices.get('params') or {}).items()}
+    tune.attrs['parameters'] = dl.to_jsonable(params)
 
 def start_source(root, choices):
     """
@@ -321,6 +413,7 @@ def make_tuning(root, args, path, choices):
         tune = base.plan(root, args, path)
         if tune is not None:
             tune.attrs['setup'] = setup_attrs(choices)
+            save_parameters(tune, choices)
         return tune
     src_root, store, src = start_source(root, choices)
     # The start by its group name, whatever it was called
@@ -340,13 +433,17 @@ def make_tuning(root, args, path, choices):
         tune.attrs['name'] = tune.basename if args.tuning is None \
             else str(args.tuning)
     tune.attrs['setup'] = setup_attrs(choices)
+    save_parameters(tune, choices)
     tune.attrs['power_offsets'] = [float(v) for v in
                                    choices.get('power_offsets') or []]
+    keep_offset = float(choices.get('keep_offset') or 0.)
+    tune.attrs['keep_offset'] = keep_offset
     base.save_notes(tune, args.notes)
     t = dl.load_tones(src['tones'])
     fres, qres, ares = t['fres'], t['qres'], t['ares']
-    if PREDICT is not None:
-        out = PREDICT(fres.copy(), qres.copy(), ares.copy())
+    predict = bool(choices.get('predict')) and PREDICT is not None
+    if predict:
+        out = PREDICT(fres.copy(), qres.copy(), ares.copy(), **PREDICT_KWARGS)
         if len(out) != 3:
             raise ValueError('PREDICT must return fres_pred, qres_pred and '
                              'ares_pred')
@@ -360,7 +457,7 @@ def make_tuning(root, args, path, choices):
             raise ValueError('PREDICT returned non-finite values')
     init = dl.create_group(tune, 'tones_init', 'decision', attrs = dict(
         source = f'{src.basename}/tones', ported_from = started,
-        predicted = PREDICT is not None, stream_dec = STREAM_DEC))
+        predicted = predict, stream_dec = STREAM_DEC))
     # The start's powers travel with the tones (the sweep around them
     # and the kept powers read them)
     dl.save_tones(
@@ -372,16 +469,19 @@ def make_tuning(root, args, path, choices):
     if keep_powers:
         grp = dl.create_group(tune, 'power_choice', 'decision', attrs = dict(
             notes = (args.notes or '').strip(), ported_from = started,
-            source = f'{src.basename}/tones/ares'))
+            source = f'{src.basename}/tones/ares', offset = keep_offset))
         n = len(ares)
-        for name, value in (('ares', ares), ('res_idxs', t['res_idxs']),
+        for name, value in (('ares', ares + keep_offset),
+                            ('res_idxs', t['res_idxs']),
                             ('fallback', np.zeros(n, bool)),
                             ('user_chosen', np.zeros(n, bool))):
             dl.write_array(grp, name, value)
     print(f'plan: tune{k} from {src.basename} of '
           f"{store or 'this store'}: {len(fres)} tones; powers "
-          f"{choices['powers']}, frequencies {choices['frequencies']}"
-          + (', predicted' if PREDICT is not None else ''))
+          f"{choices['powers']}"
+          + (f' {keep_offset:+g} dB' if keep_powers and keep_offset else '')
+          + f", frequencies {choices['frequencies']}"
+          + (', predicted' if predict else ''))
     return tune
 
 def tuning_choices(tune):
@@ -511,7 +611,7 @@ def main(args):
     """
     set_theme(LIGHT_MODE)
     sync_base(base)
-    path = base.store_path(args)
+    path = store_path(args)
     root = dl.open_store(path, mode = 'a')
     dl.check_store(root)
     tune = dl.find_tuning(root, args.tuning)

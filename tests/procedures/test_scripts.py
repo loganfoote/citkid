@@ -3490,32 +3490,76 @@ def test_03_tune_gui(tmp_path, monkeypatch, capsys):
         m.main(m.parse_args(argv + ['--tuning', 'copy', '--start-tuning',
                                     'first', '--powers', 'keep',
                                     '--frequencies', 'keep']))
+    # PREDICT with its keyword arguments, and the kept powers 2 dB up
+    predicted = []
+
+    def predict(fres, qres, ares, shift_hz = 0.):
+        """
+        Stand in for PREDICT: shift the frequencies.
+        """
+        predicted.append(shift_hz)
+        return fres + shift_hz, qres, ares
+
+    monkeypatch.setattr(m, 'PREDICT', predict)
+    monkeypatch.setattr(m, 'PREDICT_KWARGS', dict(shift_hz = 2e3))
+    monkeypatch.setattr(m, 'KEEP_OFFSET', 2.)
     assert m.main(m.parse_args(argv + ['--tuning', 'kept', '--start-tuning',
                                        'first', '--powers', 'keep',
                                        '--frequencies', 'auto'])) == 1
-    assert len(calls) == 2
+    assert len(calls) == 2 and predicted == [2e3]
     root = dl.open_store(path)
     t1 = root['tune1']
     assert t1.attrs['setup']['start'] == 'tune0'
-    assert t1.attrs['setup']['powers'] == 'keep'
+    assert t1.attrs['setup']['powers'] == 'keep +2 dB'
+    assert t1.attrs['setup']['predict'] == 'yes shift_hz = 2000.0'
     assert t1.attrs['setup']['frequencies'] == 'auto'
+    assert t1.attrs['parameters']['predict'] == dict(shift_hz = 2e3)
+    assert t1.attrs['parameters']['fq_finder']['FRES_UPDATE_METHOD'] == \
+        m.FRES_UPDATE_METHOD
+    assert t1.attrs['keep_offset'] == 2.
     assert t1.attrs['ported_powers'] and 'power_sweep' not in t1
-    np.testing.assert_allclose(t1['power_choice/ares'][:], tones0['ares'])
+    assert t1['tones_init'].attrs['predicted'] is True
+    np.testing.assert_allclose(t1['tones_init/fres'][:],
+                               tones0['fres'] + 2e3)
+    np.testing.assert_allclose(t1['power_choice/ares'][:],
+                               tones0['ares'] + 2.)
+    assert t1['power_choice'].attrs['offset'] == 2.
     np.testing.assert_allclose(t1['tones_init/ares'][:], tones0['ares'])
     assert 'fq_sweep' in t1 and 'tones' in t1
+    np.testing.assert_allclose(dl.load_tones(t1['tones'])['ares'],
+                               tones0['ares'] + 2.)
     assert 'no window' in capsys.readouterr().out
+    monkeypatch.setattr(m, 'KEEP_OFFSET', 0.)
     # Sweep around tune0's powers, keep its frequencies: a power sweep
     # of three offsets per tone, the fits, no fq steps, and the tones at
-    # the start's frequencies with the chosen powers
+    # the start's frequencies with the chosen powers. PREDICT not
+    # applied; a window's parameters change the sweep settings
     monkeypatch.setattr(m, 'POWER_OFFSETS', np.array([-3., 0., 3.]))
-    assert m.main(m.parse_args(argv + ['--tuning', 'around',
-                                       '--start-tuning', 'first',
-                                       '--powers', 'around',
-                                       '--frequencies', 'keep'])) == 2
+    choices = m.choices_from(m.parse_args(
+        argv + ['--tuning', 'around', '--start-tuning', 'first',
+                '--powers', 'around', '--frequencies', 'keep']))
+    assert choices['predict'] and choices['predict_available']
+    assert choices['params']['predict'] == dict(shift_hz = 2e3)
+    assert choices['params']['sweeps']['NPOINTS_FINE'] == 40
+    choices['predict'] = False
+    choices['params']['sweeps']['NPOINTS_FINE'] = 30
+    monkeypatch.setattr(m, 'run_tune_setup', lambda root, d: choices,
+                        raising = False)
+    monkeypatch.setattr('citkid.crs.tune_setup_gui.run_tune_setup',
+                        lambda root, d: choices)
+    assert m.main(m.parse_args(argv[:-1] + ['--tuning', 'around',
+                                            '--start-tuning', 'first',
+                                            '--powers', 'around',
+                                            '--frequencies', 'keep'])) == 2
     assert calls[-1] == ('iq', 3) and len(calls) == 3
+    assert predicted == [2e3] and m.NPOINTS_FINE == 30
     root = dl.open_store(path)
     t2 = root['tune2']
     assert t2.attrs['setup']['powers'] == 'around -3, 0, 3 dB'
+    assert t2.attrs['setup']['predict'] == 'no'
+    assert t2.attrs['parameters']['sweeps']['NPOINTS_FINE'] == 30
+    assert t2['tones_init'].attrs['predicted'] is False
+    assert t2['power_sweep/set0/fine_sweep/f'].shape[-1] == 30
     ps = t2['power_sweep']
     assert ps.attrs['around'] is True and ps.attrs['powers'] == [-3., 0., 3.]
     assert sorted(dl.list_indices(ps, 'set')) == [0, 1, 2]
@@ -3533,6 +3577,7 @@ def test_03_tune_gui(tmp_path, monkeypatch, capsys):
     assert len(calls) == 3 and 'done already' in capsys.readouterr().out
     # Another store (made first, as 1_vna_sweep.py would): keeping both
     # copies the tuning in and makes its tones at once (no sweep)
+    monkeypatch.setattr(m, 'PREDICT', None)
     other = tmp_path / 'other.zarr'
     dl.create_store(other, root.attrs['device'], 'cd2')
     assert m.main(m.parse_args(['--store', str(other), '--no-gui',

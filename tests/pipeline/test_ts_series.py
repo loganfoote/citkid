@@ -433,9 +433,9 @@ def test_ts_window_has_no_mark_bad_above(qt_app, monkeypatch):
 
     texts = [b.text() for b in win.findChildren(QtWidgets.QPushButton)]
     hints = [l.text() for l in win.findChildren(QtWidgets.QLabel)
-             if 'mark all bad' in l.text()]
+             if 'all points bad' in l.text()]
     handled = win._handle_modified_letter_shortcut(
-        iseries.QtCore.Qt.Key.Key_B,
+        iseries.QtCore.Qt.Key.Key_X,
         iseries._Qt.ShiftModifier | iseries._Qt.ControlModifier)
 
     assert 'Mark Bad Above' not in texts
@@ -445,12 +445,12 @@ def test_ts_window_has_no_mark_bad_above(qt_app, monkeypatch):
     _close(win)
 
 
-def test_ts_window_shift_b_marks_all_series_bad(qt_app, monkeypatch):
+def test_ts_window_shift_x_marks_all_series_bad(qt_app, monkeypatch):
     win, _ = _make_window(qt_app, monkeypatch)
     win._mark_all_series_bad = MagicMock()
 
     handled = win._handle_modified_letter_shortcut(
-        iseries.QtCore.Qt.Key.Key_B, iseries._Qt.ShiftModifier)
+        iseries.QtCore.Qt.Key.Key_X, iseries._Qt.ShiftModifier)
 
     assert handled is True
     win._mark_all_series_bad.assert_called_once()
@@ -461,14 +461,32 @@ def _drawn_points(win):
     """
     Return the drawn series-scatter points in plot coordinates.
 
+    Points without a value (marked bad, or not drawable on a log axis) are
+    drawn as an X placeholder at mid-height and are left out.
+
     Parameters:
     win (IQSeriesWindow): Window.
 
     Returns:
-    points (dict): Series index -> (x, y) of each drawn point.
+    points (dict): Series index -> (x, y) of each drawn value point.
     """
     return {i: (float(item.data['x'][0]), float(item.data['y'][0]))
-            for i, item in enumerate(win._scatter_items) if len(item.data)}
+            for i, item in enumerate(win._scatter_items)
+            if len(item.data) and item.opts['symbol'] == 'o'}
+
+
+def _placeholders(win):
+    """
+    Return the series indices drawn as an X placeholder (no value).
+
+    Parameters:
+    win (IQSeriesWindow): Window.
+
+    Returns:
+    idxs (list): Series indices with an X placeholder.
+    """
+    return [i for i, item in enumerate(win._scatter_items)
+            if len(item.data) and item.opts['symbol'] == 'x']
 
 
 def test_log_scales_place_points_in_log_coordinates(qt_app, monkeypatch):
@@ -482,6 +500,7 @@ def test_log_scales_place_points_in_log_coordinates(qt_app, monkeypatch):
     assert ctrl.logXCheck.isChecked() and ctrl.logYCheck.isChecked()
     points = _drawn_points(win)
     assert sorted(points) == [1, 2]
+    assert _placeholders(win) == [0]
     np.testing.assert_allclose(points[1], (np.log10(2.0), 1.0))
     np.testing.assert_allclose(points[2], (np.log10(3.0), np.log10(20.0)))
     np.testing.assert_allclose(
@@ -509,6 +528,7 @@ def test_log_scale_survives_quantity_change(qt_app, monkeypatch):
 
     assert win._plot_series.ctrl.logYCheck.isChecked()
     assert _drawn_points(win) == {}
+    assert _placeholders(win) == [0, 1, 2]
     _close(win)
 
 

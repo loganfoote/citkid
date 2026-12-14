@@ -182,26 +182,36 @@ sweep, fq_finder and tones steps run.
 `--modules`, `--tuning name`, `--redo <step>`, `--windows`,
 `--list-windows`, `--port-tune name`, `--no-fq-window`, `--simulate`.
 
-# 3_tune_gui.py: a tuning from three choices
+# 3_tune_gui.py: a tuning from choices in a window
 
 The steps of `3_tune.py` (which it uses), decided in a setup window
-opened first (`SETUP_WINDOW`; `--no-gui` takes the settings):
+opened first (`SETUP_WINDOW`; `--no-gui` takes the settings). Each
+choice's text box below it starts from the script's setting:
 
 | Choice | Options |
 |---|---|
 | Start from | Nothing (the plan from a resonator list, as `3_tune.py`); a tuning of this store; a tuning of another store (Another store..., copied in with its resonator list and CRS settings). The list shows each tuning's tones, sets, power range and date |
-| Powers | Sweep `POWERS`; sweep around the start's powers (each tone at its own power plus every offset in `POWER_OFFSETS`); keep the start's |
-| Frequencies and spans | fq sweep and the fq_finder window; fq sweep with the automatic frequency update only; keep the start's |
+| Powers | Sweep the powers (the list, dBm); sweep around the starting powers (each tone at its own power plus every offset in the list, dB); keep the starting powers with a constant offset (dB) |
+| PREDICT | Apply `PREDICT` to the starting frequencies, spans and powers (only with a start point, and only when the script sets it) |
+| Frequencies and spans | fq sweep and the fq_finder window; fq sweep with the automatic frequency update only; keep the starting ones |
 | Plan | Resonator list, `MIN_SEP_LW`, `N_CAL_TONES`, modules, the new tuning's name (without a start point) |
+
+Each box has a parameters button that opens the step's other settings
+(the plan's `PAIRS`, `EDGE_MARGIN`, `STREAM_DEC`, `CAL_MIN_SEP_LW`,
+`WINDOWS`, `FMIN`, `FMAX`; the sweeps' `SHUFFLE`, `SEED`,
+`NPOINTS_FINE`, `NPOINTS_GAIN`, `GAIN_SPAN_FACTOR`, `NSAMPS`; the power
+fits' `F_AVG`, `A_FIT_RANGE`, `ANL`, `ARES_LIMITS`, `FALLBACK_NEAREST`;
+the keyword arguments of `PREDICT`; fq_finder's `FRES_UPDATE_METHOD`,
+`NPOINTS_UPDATE`, `RMV_GAIN_SIMPLE`), typed as Python values (`'spacing'`
+with its quotes, `None`, `(0.05, 0.8)`).
 
 Around and keep need a start point. Keeping both the powers and the
 frequencies of a tuning of this store is refused (a copy); of another
 store's tuning it moves the tuning over. A line in the window says
 which steps will run. The choices are saved with the tuning's setup
-(`start`, `powers`, `frequencies`) and show on the report's tuning
-block; a tuning is continued with its own choices, and `--redo` works
-as in `3_tune.py`. `PREDICT` adjusts the start's frequencies, spans
-and powers before they are used.
+(`start`, `powers`, `predict`, `frequencies`) and the parameters as
+`parameters`, and show on the report's tuning block; a tuning is
+continued with its own choices, and `--redo` works as in `3_tune.py`.
 
 ## Settings
 
@@ -212,8 +222,10 @@ and powers before they are used.
 | `SETUP_WINDOW` | Open the setup window for a new tuning (`--no-gui`: the settings below decide) |
 | `START_TUNING`, `START_STORE` | The tuning to start from (name or index; `None`: none) and its store (`None`: this one) |
 | `POWERS_MODE` | `'sweep'`, `'around'` or `'keep'` |
-| `POWER_OFFSETS` | The offsets of a sweep around the start's powers, dB |
+| `POWER_OFFSETS` | The offsets of a sweep around the starting powers, dB |
+| `KEEP_OFFSET` | Added to the kept starting powers, dB |
 | `FREQUENCIES` | `'finder'`, `'auto'` or `'keep'` |
+| `PREDICT`, `PREDICT_KWARGS` | As in `3_tune.py`, called with these keyword arguments (the PREDICT parameters window changes them) |
 | the rest | As in `3_tune.py` |
 
 ## Command line

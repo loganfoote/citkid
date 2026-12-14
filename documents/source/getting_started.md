@@ -17,19 +17,22 @@ noise spectra. Run them in this order:
 | 4 | `vna_view.py` (optional): look at the sweep | VNA screening |
 | 5 | `2_find_resonances.py`: find and fit the resonances | VNA screening |
 | 6 | `3_tune.py`: tone powers and frequencies | Tuning and timestreams |
-| 6b | `3_tune_gui.py` (instead of 3): the same with a setup window: start from an earlier tuning, keep or sweep powers and frequencies | Tuning and timestreams |
+| 6b | `3_tune_gui.py` (instead of 6): the same with a setup window: start from an earlier tuning, keep or sweep powers and frequencies | Tuning and timestreams |
 | 7 | `4a_stream.py`: take timestreams in a window | Tuning and timestreams |
 | 8 | `4b_stream_batch.py` (instead of 4a): take timestreams without a window | Tuning and timestreams |
 | 9 | `4c_ts_series.py` (for a series): timestreams at each point of an external parameter (blackbody power, temperature) | Tuning and timestreams |
 | 10 | `store_browser.py` (optional, any time): look around the store | this one |
 | 10b | `view_timestreams.py` (optional, any time): look at saved timestreams | Tuning and timestreams |
 | 11 | `5_calibrate_streams.py`: calibrate the timestreams | Tuning and timestreams |
-| 12 | `6a_find_photons.py`: photons and high-energy events (HEEs) | Timestream analysis |
-| 13 | `6b_hee.py`: lifetimes from HEEs | Timestream analysis |
-| 14 | `6c_psds.py`: noise spectra | Timestream analysis |
-| 15 | `6d_nep.py` (for a blackbody series, instead of 5 and 6c): NEP from the series | NEP |
-| 15b | `6e_nep_photons.py` (after 6a): NEP from the single-photon pulse-height histograms | NEP |
-| 16 | `7_report_site.py`: browsable pages of every device | Report |
+| 12 | `6a_find_photons.py`: photons and high-energy events (HEEs) | Timestream analysis (in development) |
+| 13 | `6b_hee.py`: lifetimes from HEEs | Timestream analysis (in development) |
+| 14 | `6c_psds.py`: noise spectra | Timestream analysis (in development) |
+| 15 | `6d_nep.py` (for a blackbody series, instead of 5 and 6c): NEP from the series | NEP (in development) |
+| 15b | `6e_nep_photons.py` (after 6a): NEP from the single-photon pulse-height histograms | NEP (in development) |
+| 16 | `7_report_site.py`: browsable pages of every device | Report (in development) |
+
+Steps 12 to 16 are in development: their settings and saved results may
+change between releases.
 
 # The environment
 

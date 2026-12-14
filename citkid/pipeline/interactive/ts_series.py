@@ -31,7 +31,7 @@ Examples:
     )
 
 All keyboard shortcuts and buttons of the IQ series window apply (see
-``iq_series``), except Mark Bad Above (Ctrl+Shift+B), which is for IQ
+``iq_series``), except Mark Bad Above (Ctrl+Shift+X), which is for IQ
 series only.
 """
 

@@ -41,9 +41,10 @@ D / →       next resonator
 W / ↑       previous series index
 S / ↓       next series index
 R           auto-scale all plots
-B           mark the selected series point bad
-⇧B          mark all series points bad
-Ctrl+⇧B     mark the selected series point and all points with larger x bad
+B           mark the tone bad
+X           mark the selected series point bad
+⇧X          mark all series points bad
+Ctrl+⇧X     mark the selected series point and all points with larger x bad
 1, 2, …     run panel N and all following panels (same as its Run)
 H           show / hide the help dialog
 
@@ -895,7 +896,7 @@ class IQSeriesWindow(QtWidgets.QMainWindow):
         layout.addStretch()
 
         # Row 2: batch actions. Row 3: word-wrapping shortcut hints.
-        bad_above = ('   [Ctrl+⇧B] mark bad above' if self._MARK_BAD_ABOVE
+        bad_above = ('   [Ctrl+⇧X] mark bad above' if self._MARK_BAD_ABOVE
                      else '')
         choose = '   [⇧click] choose x' if self._y_target is not None else ''
         self._hints_label = hint_label(
@@ -1276,8 +1277,8 @@ class IQSeriesWindow(QtWidgets.QMainWindow):
         """
         Handle shifted letter shortcuts that collide with plain-letter bindings.
 
-        Ctrl+Shift+B marks the selected series point and all points above it
-        bad (only in windows with ``_MARK_BAD_ABOVE``). Shift+A and Shift+B
+        Ctrl+Shift+X marks the selected series point and all points above it
+        bad (only in windows with ``_MARK_BAD_ABOVE``). Shift+A and Shift+X
         fire only without Ctrl.
 
         Parameters:
