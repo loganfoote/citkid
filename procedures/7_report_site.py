@@ -10,7 +10,7 @@ last build is left alone.
 
 Usage:
     python 7_report_site.py
-    python 7_report_site.py --store Z:/cd/deviceA_screen.zarr --no-gui
+    python 7_report_site.py --store ~/data/cd/deviceA_screen.zarr --no-gui
     python 7_report_site.py --store <store> --by "AB DAQ + analysis" --fill
 """
 import argparse

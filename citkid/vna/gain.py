@@ -98,6 +98,75 @@ def _lsq_spline(x, y, w, t_inner, k = 3):
                 raise
             t = np.r_[t[:k + 1], t[k + 2:-k - 1][::2], t[-k - 1:]]
 
+def fit_magnitude_baseline(
+    f, mag, fres = None, lw = None, knot_lw = 20., core_lw = 3., n_robust = 4,
+    clip = 3.
+):
+    """
+    Estimate the smooth |gain| of a sweep without usable phase.
+
+    Without phase there are no resonator fits to divide out, so the
+    baseline is fit around the dips: a cubic least-squares spline in
+    log|S21| with +-``core_lw`` linewidths around each listed resonance
+    left out, refit ``n_robust`` times after dropping points well below the
+    fit (unlisted dips) or far above it (glitches).
+
+    Parameters:
+    f (np.array): frequencies in Hz, ascending.
+    mag (np.array): |S21|, linear.
+    fres (np.array or None): resonance frequencies in Hz to mask. None:
+        the dips found by ``dips.find_dips``.
+    lw (float or None): typical linewidth in Hz. None: estimated
+        (``dips.find_dips``).
+    knot_lw (float): knot spacing in linewidths (at least 50 sample
+        steps). Default 20.
+    core_lw (float): masked half-width around each resonance in
+        linewidths. Default 3.
+    n_robust (int): robust refits. Default 4.
+    clip (float): points more than ``clip`` robust sigmas below the fit
+        (or 2 ``clip`` above) are dropped. Default 3.
+
+    Returns:
+    gain (np.array): |gain| at ``f`` (held constant beyond the points
+        used).
+    info (dict): ``knot_spacing`` (Hz), ``lw`` (Hz), ``frac_used``.
+    """
+    from .dips import find_dips
+    f = np.asarray(f, dtype = np.float64)
+    mag = np.asarray(mag, dtype = np.float64)
+    ok = np.isfinite(mag) & (mag > 0)
+    step = float(np.median(np.diff(f)))
+    if fres is None or lw is None:
+        fd, _, lw_d = find_dips(f, np.where(ok, mag, np.nanmedian(mag[ok])))
+        fres = fd if fres is None else fres
+        lw = lw_d if lw is None else lw
+    if not np.isfinite(lw) or lw <= 0:
+        lw = 50 * step
+    w = ok.astype(float)
+    for c in np.atleast_1d(fres):
+        i0, i1 = np.searchsorted(f, [c - core_lw * lw, c + core_lw * lw])
+        w[i0:i1] = 0
+    x = (f - f[0]) / (f[-1] - f[0])
+    y = np.log(np.where(ok, mag, 1.))
+    knot_spacing = max(knot_lw * lw, 50 * step)
+    n_int = max(int((f[-1] - f[0]) / knot_spacing), 1)
+    t_inner = np.linspace(0, 1, n_int + 1)[1:-1]
+    wu = w.copy()
+    for _ in range(n_robust + 1):
+        sel = wu > 0
+        spl = _lsq_spline(x[sel], y[sel], wu[sel], t_inner)
+        r = y - spl(x)
+        s = 1.4826 * np.median(np.abs(r[sel]))
+        out = (r < -clip * s) | (r > 2 * clip * s)
+        new = np.where(out, 0., w)
+        if np.array_equal(new > 0, wu > 0):
+            break
+        wu = new
+    used = x[wu > 0]
+    gain = np.exp(spl(np.clip(x, used[0], used[-1])))
+    return gain, dict(knot_spacing = float(knot_spacing), lw = float(lw),
+                      frac_used = float(np.mean(wu > 0)))
+
 def fit_gain_spline(
     f, z, fr, Qr, amp, phi, a = None, downward = True, knot_spacing = None,
     exclude = None, exclude_lw = 5., min_model = 0.3, n_robust = 2, clip = 5.,

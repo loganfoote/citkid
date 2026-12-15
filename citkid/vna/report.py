@@ -19,8 +19,13 @@ files, for people who don't use zarr or Python:
 
 ``export_vna_report`` writes all three. This is a starting point for HTML
 or wiki pages.
+
+``export_s21_result`` writes the shared per-device result
+(``s21_<device>.h5`` and ``s21_<device>.png``, described by
+``S21_README``).
 """
 import os
+import time
 import numpy as np
 from .gain import cable_delay
 import pandas as pd
@@ -95,6 +100,12 @@ def sweep_info_text(root, k, table, cable_delay_s = None):
              f'VNA sweep: vna{k} (taken {a.get("created", "?")})', '']
     lines.append('Sweep settings')
     bands = {n: grp[n][:] for n in dl.VNA_BAND_ARRAYS if n in grp}
+    if a.get('converted'):
+        # Taken without the CRS (vna.sweep_to_zarr): no bands to list
+        bands = {}
+        m = a.get('measurement', {})
+        lines.append('  Converted (not taken with the CRS): ' + (', '.join(
+            f'{key} {v}' for key, v in m.items()) or 'no details'))
     lines += [
         f"  Tone power: {a.get('amplitude')} dBm",
         f"  Samples per point: {a.get('nsamps')}",
@@ -369,3 +380,215 @@ def export_vna_report(root, out_dir, k = None, dpi = 150):
     return dict(plot = stem + '.png', info = stem + '_info.txt',
                 csv = stem + '_resonators.csv',
                 gain_csv = stem + '_gain.csv')
+
+################################################################################
+############################ Shared result (s21 h5) ############################
+################################################################################
+# Sweep kept on each side of the analyzed range
+S21_MARGIN = 2e6
+
+S21_README = """Resonator results, one file per device: s21_{device}.h5
+=============================================================
+
+Each file holds the measured sweep and the resonances found in it.
+s21_{device}.png next to it shows the same data: the sweep (log frequency)
+with the resonances marked, and Qi, Qc and phi below it (NaN values are
+not plotted; the plot title notes if the list was not checked by hand).
+
+Datasets
+--------
+f            frequency of each sweep point (Hz)
+i, q         real and imaginary parts of S21 divided by the fitted gain of
+             the measurement chain, so the off-resonance baseline is ~1.
+             Only the analyzed frequency range (plus ~2 MHz on each side)
+             is included. If the file attribute magnitude_only is 1, the
+             sweep had no usable phase: i = |S21| / |gain| and q = 0. If
+             gain_removed is 0, i and q are the raw measured S21.
+fr           resonance frequencies (Hz), ascending
+Qi           internal quality factor
+Qc           coupling quality factor
+phi          impedance-mismatch (asymmetry) angle of the resonance (rad)
+mask_reason  why parameters of a resonance are NaN ('' if none):
+               overlap    close neighbors distort the line shape: Qc and
+                          phi NaN (estimated error > ~20%); Qi is kept,
+                          it is not affected
+               poor fit   the fit does not describe the data: all but fr
+                          NaN
+               distorted  the measured dip is much deeper and narrower than
+                          any resonator line shape (a measurement problem):
+                          all but fr NaN
+               bifurcated the resonance was driven beyond bifurcation
+                          (nonlinear fits only): all but fr NaN
+               no fit     no usable fit (e.g. a resonance narrower than the
+                          frequency step): fr only
+               not fit    the sweep was too poor to fit: fr only
+               no phase   the sweep has no usable phase data: fr only
+             Several reasons are joined by ', '.
+
+Conventions
+-----------
+Each resonance is fit as a single-resonator S21,
+  S21 = 1 - (Qr / Qc) exp(i phi) / cos(phi) / (1 + 2 i Qr (f - fr) / fr),
+with 1 / Qr = 1 / Qi + 1 / Qc, all resonances in a region fit together
+as a product of such factors times a smooth gain. The parameters are those
+of the measured ("dressed") resonances: for close neighbors, reflections
+between them can shift Qc and phi from the values of each resonator alone
+(masked as 'overlap' when significant); fr and Qi are robust.
+
+File attributes
+---------------
+device            device name
+checked_by_hand   1 if the resonance list was checked by hand
+vna_unreliable    1 if the sweep was judged unreliable by hand: the list is
+                  the automatic result and may be wrong
+gain_removed      see i, q
+magnitude_only    see i, q
+result_created    when the analysis result was written
+exported          when this file was written
+cooldown, store, vna
+                  where the result comes from (files written by citkid)
+"""
+
+def mask_reasons(table):
+    """
+    Explain the NaN parameters of each resonance of a resonator table, in
+    the words of ``S21_README``.
+
+    Parameters:
+    table (pd.DataFrame): ``resonator_table``.
+
+    Returns:
+    reason (np.array of object): one string per row ('' where Qi, Qc and
+        phi are all finite).
+    """
+    out = []
+    # table['flags'], not table.flags (pandas' DataFrame.flags)
+    for flags, status, qi, qc, phi in zip(
+            table['flags'], table['fit_status'], table['Qi'], table['Qc'],
+            table['phi']):
+        if str(status).startswith('failed'):
+            out.append('no fit')
+            continue
+        if str(status).startswith('not fit: no phase'):
+            out.append('no phase')
+            continue
+        r = ', '.join(s.strip() for s in str(flags).split(',') if s.strip())
+        nan = not np.all(np.isfinite([qi, qc, phi]))
+        out.append(r if r or not nan else 'no fit')
+    return np.array(out, dtype = object)
+
+def gain_removed_sweep(root, k, crop = True, margin = S21_MARGIN):
+    """
+    Return a fitted sweep divided by its fitted gain, on the analyzed
+    (prepared) frequencies, cropped to the range the resonances were
+    looked for in (``find_range`` of the sweep, if the finding step
+    recorded one) plus ``margin``.
+
+    Parameters:
+    root (zarr.Group): the store root.
+    k (int): the sweep index (with a ``full_sweep_fit``).
+    crop (bool): If True (default), crop as above.
+    margin (float): extra range in Hz on each side. Default 2 MHz.
+
+    Returns:
+    f (np.array): frequencies in Hz.
+    y (np.array): complex S21 / gain.
+    """
+    from .sweep_info import prepare_full_sweep
+    grp = root[dl.set_name(k, 'vna')]
+    fit = grp['full_sweep_fit']
+    gf, gz = fit['gain/f'][:], fit['gain/gain'][:]
+    f, z = dl.load_vna_sweep(root, k)
+    f, z, _ = prepare_full_sweep(f, z)
+    if len(f) != len(gf) or not np.allclose(f, gf, rtol = 0, atol = 1e-3):
+        # The preparation changed since the fit: interpolate its gain
+        gz = np.interp(f, gf, gz.real) + 1j * np.interp(f, gf, gz.imag)
+    y = z / gz
+    rng = grp.attrs.get('find_range')
+    if crop and rng:
+        lo = -np.inf if rng[0] is None else float(rng[0]) - margin
+        hi = np.inf if rng[1] is None else float(rng[1]) + margin
+        keep = (f >= lo) & (f <= hi)
+        f, y = f[keep], y[keep]
+    return f, y
+
+def export_s21_result(root, path, k = None, plot = True, dpi = 200):
+    """
+    Write a screened sweep as a shared result file (see
+    ``S21_README``): ``f``, ``i``, ``q`` (the
+    gain-removed sweep, ``gain_removed_sweep``), ``fr``, ``Qi``, ``Qc``,
+    ``phi`` (NaN where unreliable, ascending fr, the order of
+    ``resonators{k}``) and ``mask_reason`` (``mask_reasons``), and the
+    plot next to it (same name, .png).
+
+    Parameters:
+    root (zarr.Group, str, or os.PathLike): the store.
+    path (str or os.PathLike): the output .h5 file.
+    k (int or None): the sweep index. None (default): the latest with a
+        full sweep fit.
+    plot (bool): If True (default), also write the plot.
+    dpi (int): plot resolution. Default 200.
+
+    Returns:
+    paths (dict): ``h5`` and ``png`` (None without a plot).
+    n (int): resonances written.
+
+    Raises:
+    KeyError: if the sweep has no full sweep fit.
+    """
+    import h5py
+    root = dl.open_store(root)
+    if k is None:
+        done = [j for j in dl.list_indices(root, 'vna')
+                if 'full_sweep_fit' in root[dl.set_name(j, 'vna')]]
+        if not done:
+            raise KeyError('no VNA sweep has a full sweep fit yet')
+        k = done[-1]
+    grp = root[dl.set_name(k, 'vna')]
+    if 'full_sweep_fit' not in grp:
+        raise KeyError(f'vna{k} has no full_sweep_fit: find and fit its '
+                       'resonances first')
+    fit = grp['full_sweep_fit']
+    table = resonator_table(fit)
+    f, y = gain_removed_sweep(root, k)
+    # Without usable phase: |S21| / |gain|, q = 0
+    no_phase = bool(fit.attrs.get('no_phase', False))
+    if no_phase:
+        y = np.abs(y).astype(np.complex128)
+    device = str(root.attrs.get('device', 'device'))
+    checked = bool(grp.attrs.get('fres_manual_checked', False))
+    path = os.path.expanduser(str(path))
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok = True)
+    text = h5py.string_dtype()
+    with h5py.File(path, 'w') as fh:
+        fh.create_dataset('f', data = np.asarray(f, dtype = float))
+        fh.create_dataset('i', data = np.asarray(y.real, dtype = float))
+        fh.create_dataset('q', data = np.asarray(y.imag, dtype = float))
+        for col in ('fr', 'Qi', 'Qc', 'phi'):
+            fh.create_dataset(col, data = table[col].values.astype(float))
+        fh.create_dataset('mask_reason', data = mask_reasons(table),
+                          dtype = text)
+        fh.attrs.update(dict(
+            device = device, exported = time.strftime('%Y-%m-%d %H:%M:%S'),
+            result_created = str(fit.attrs.get('created', '')),
+            checked_by_hand = int(checked), vna_unreliable = 0,
+            gain_removed = 1, magnitude_only = int(no_phase),
+            cooldown = str(root.attrs.get('cooldown', '')),
+            store = str(getattr(root.store, 'root', root.store)),
+            vna = int(k)))
+    png = None
+    if plot:
+        import matplotlib
+        import matplotlib.pyplot as plt
+        backend = matplotlib.get_backend()
+        caveats = ([] if checked else ['not checked by hand']) + (
+            ['no phase data: frequencies only'] if no_phase else [])
+        title = f'{device}: {len(table)} resonances' + (
+            f" ({'; '.join(caveats)})" if caveats else '')
+        fig = plot_vna_results(f, y, table, title)
+        png = os.path.splitext(path)[0] + '.png'
+        fig.savefig(png, dpi = dpi)
+        plt.close(fig)
+        if backend != matplotlib.get_backend():
+            matplotlib.use(backend)
+    return dict(h5 = path, png = png), len(table)

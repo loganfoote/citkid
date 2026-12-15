@@ -135,6 +135,10 @@ def find(f, z, grp, args):
         f, z = f[keep], z[keep]
         print(f'find: {int(keep.sum())} of {len(keep)} points, '
               f'{f[0] / 1e6:.3f} to {f[-1] / 1e6:.3f} MHz')
+    # The range looked in (None: no limit), for export_s21_h5.py's crop
+    grp.attrs['find_range'] = [
+        None if args.fmin is None else float(args.fmin),
+        None if args.fmax is None else float(args.fmax)]
     if args.finder == 'cnn':
         from citkid.vna.res_finder_cnn import run_res_finder_cnn
         run_res_finder_cnn(f, z, grp, overwrite = True)
@@ -240,9 +244,16 @@ def resonators(root, grp, k, args):
     Returns:
     ok (bool): False if the list is used by a tuning and can't change.
     """
-    fres, qres, Qr = resonator_list(grp['full_sweep_fit'],
-                                    span_lw = args.span_lw)
-    depth = resonator_depths(root, k, grp['full_sweep_fit'], fres, Qr)
+    fit = grp['full_sweep_fit']
+    fres, qres, Qr = resonator_list(fit, span_lw = args.span_lw)
+    Qr_depth = Qr
+    if not np.isfinite(Qr).any():
+        # No fit (no phase): the typical linewidth of the dips, else the
+        # list's fill value
+        lw = fit.attrs.get('settings', {}).get('gain', {}).get('lw')
+        Qr_depth = fres / lw if lw and np.isfinite(lw) and lw > 0 \
+            else qres * args.span_lw
+    depth = resonator_depths(root, k, fit, fres, Qr_depth)
     name = f'resonators{k}'
     users = dl.tunings_using(root, name)
     if users:

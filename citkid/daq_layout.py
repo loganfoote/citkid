@@ -142,7 +142,7 @@ def store_path(data_dir, cooldown, device, suffix = ''):
 
     Parameters:
     data_dir (str): the data folder (``~`` expands; a bare Windows drive
-        like ``'Z:'`` means its root, not the current folder on it).
+        like ``'D:'`` means its root, not the current folder on it).
     cooldown (str): the cooldown name.
     device (str): the device name.
     suffix (str): appended after an underscore; '' (default) for none.

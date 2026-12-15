@@ -243,8 +243,8 @@ def test_store_path_suffix(script, tmp_path):
     assert m.store_path(m.parse_args(base + ['--suffix', ''])) == \
         str(tmp_path / 'cd1' / 'devA.zarr')
     # A bare Windows drive is its root, not the current folder on it
-    assert dl.store_path('Z:', 'cd1', 'devA') == \
-        os.path.join('Z:' + os.sep, 'cd1', 'devA.zarr')
+    assert dl.store_path('D:', 'cd1', 'devA') == \
+        os.path.join('D:' + os.sep, 'cd1', 'devA.zarr')
     # A wrong path: the error names it in full
     with pytest.raises(ValueError, match = 'nowhere.zarr.*not a DAQ'):
         dl.open_store(str(tmp_path / 'nowhere.zarr'), mode = 'a')
@@ -2203,9 +2203,10 @@ def test_07_psds_uncalibrated(photon_store, monkeypatch, capsys):
 
 def test_export_s21_h5(tmp_path, monkeypatch, capsys):
     """
-    Write a screened sweep as f, i, q and fres in an h5 file, choosing
-    the sweep when several have fitted resonators; the dialogs are
-    skipped with --no-gui.
+    Write a screened sweep as the shared result (gain-removed f, i, q,
+    masked fr, Qi, Qc, phi, mask_reason, a plot),
+    choosing the sweep when several have fitted resonators; the dialogs
+    are skipped with --no-gui.
     """
     h5py = pytest.importorskip('h5py')
     from citkid.crs.sim import simulate_vna_store
@@ -2222,16 +2223,32 @@ def test_export_s21_h5(tmp_path, monkeypatch, capsys):
     m2 = load_script('2_find_resonances.py')
     m2.main(m2.parse_args(['--store', str(path), '--no-manual']))
     out = m.main(m.parse_args(['--store', str(path), '--no-gui',
-                               '--out', str(tmp_path)]))
+                               '--out', str(tmp_path), '--readme']))
     assert out == os.path.join(str(tmp_path), 's21_simdevice.h5')
-    f, z = dl.load_vna_sweep(dl.open_store(path), 0)
+    assert os.path.exists(os.path.join(str(tmp_path), 's21_simdevice.png'))
+    assert os.path.exists(os.path.join(str(tmp_path), 'README.txt'))
+    store = dl.open_store(path)
+    res = dl.load_resonators(store, 0)
     with h5py.File(out, 'r') as fh:
-        np.testing.assert_array_equal(fh['f'][:], f)
-        np.testing.assert_array_equal(fh['i'][:], z.real)
-        np.testing.assert_array_equal(fh['q'][:], z.imag)
-        fres = fh['fres'][:]
-        assert fh.attrs['vna'] == 0 and fh.attrs['device'] == 'simdevice'
-    assert len(fres) == len(truth) and np.all(np.diff(fres) > 0)
+        assert set(fh) == {'f', 'i', 'q', 'fr', 'Qi', 'Qc', 'phi',
+                           'mask_reason'}
+        fr = fh['fr'][:]
+        np.testing.assert_allclose(fr, np.sort(res['fres_all']))
+        assert all(fh[c].shape == fr.shape for c in
+                   ('Qi', 'Qc', 'phi', 'mask_reason'))
+        # Gain removed: the off-resonance baseline is ~1
+        mag = np.hypot(fh['i'][:], fh['q'][:])
+        assert abs(np.median(mag) - 1) < 0.05
+        a = dict(fh.attrs)
+        assert a['vna'] == 0 and a['device'] == 'simdevice'
+        assert a['gain_removed'] == 1 and a['magnitude_only'] == 0
+        assert a['checked_by_hand'] == 0 and a['vna_unreliable'] == 0
+        assert a['result_created'] and a['exported']
+        reason = fh['mask_reason'][:].astype(str)
+        nan = ~np.isfinite(fh['Qc'][:])
+        assert np.all(reason[~nan & np.isfinite(fh['Qi'][:])] == '')
+        assert np.all(reason[nan] != '')
+    assert len(fr) == len(truth) and np.all(np.diff(fr) > 0)
     # A second screened sweep: the sweep is asked for (in the terminal
     # without the window); a sweep without resonators is refused
     root = dl.open_store(path, mode = 'a')
@@ -2251,6 +2268,119 @@ def test_export_s21_h5(tmp_path, monkeypatch, capsys):
     with pytest.raises(KeyError, match = 'no fitted resonators'):
         m.main(m.parse_args(['--store', str(path), '--no-gui', '--vna', '2',
                              '--out', str(out2)]))
+
+
+def test_sweep_to_zarr(tmp_path, monkeypatch, capsys):
+    """
+    A sweep taken elsewhere, converted from (f, z), makes a store that
+    2_find_resonances.py, the VNA report and export_s21_h5.py run on as
+    on a CRS sweep; the measurement details are kept with it.
+    """
+    h5py = pytest.importorskip('h5py')
+    from citkid.crs.sim import simulate_vna_store
+    from citkid.vna.report import export_vna_report
+    small = dict(f_lo = 1.0e9, f_hi = 1.1e9, n_banks = 1, n_per_bank = 10,
+                 pair_frac = 0.)
+    _, truth = asyncio.run(simulate_vna_store(
+        tmp_path / 'sim.zarr', device_kwargs = small, verbose = False))
+    from citkid.vna import sweep_to_zarr as imp
+    f, z = dl.load_vna_sweep(dl.open_store(tmp_path / 'sim.zarr'), 0)
+    # Shuffled, as from several files
+    o = np.random.default_rng(0).permutation(len(f))
+    fc, zc = imp.clean(f[o], z[o])
+    info = imp.describe(fc, zc)
+    assert not info['warnings']
+    imp.plot_sweep(fc, zc, 'check')
+    m = dict(imp.measurement_template(), instrument = 'test VNA',
+             power_dbm = -40., source_files = ['a.csv'])
+    path = dl.store_path(str(tmp_path), 'cdx', 'devX', 'ext')
+    assert imp.sweep_to_zarr(path, 'devX', 'cdx', fc, zc, info,
+                             setup = dict(fridge_ch = '3'), measurement = m,
+                             notes = 'hi') == 0
+    root = dl.open_store(path)
+    assert root.attrs['device'] == 'devX'
+    assert root.attrs['setup']['fridge_ch'] == '3'
+    a = dict(root['vna0'].attrs)
+    assert a['converted'] and a['measurement']['instrument'] == 'test VNA'
+    assert a['amplitude'] == -40. and a['notes'] == 'hi'
+    assert a['spacing'] == 'geometric' and a['phase_problem'] is None
+    f2, z2 = dl.load_vna_sweep(root, 0)
+    np.testing.assert_array_equal(f2, f)
+    np.testing.assert_array_equal(z2, z)
+    dl.write_array(dl.open_store(path, mode = 'a')['vna0'], 'fres_auto',
+                   truth.fr.values)
+    m2 = load_script('2_find_resonances.py')
+    m2.main(m2.parse_args(['--store', str(path), '--no-manual']))
+    info = export_vna_report(path, tmp_path / 'report')['info']
+    text = open(info, encoding = 'utf-8').read()
+    assert 'Converted (not taken with the CRS)' in text
+    assert 'Nyquist' not in text
+    me = load_script('export_s21_h5.py')
+    out = me.main(me.parse_args(['--store', str(path), '--no-gui', '--out',
+                                 str(tmp_path)]))
+    with h5py.File(out, 'r') as fh:
+        assert len(fh['fr']) == len(truth)
+        assert fh.attrs['device'] == 'devX'
+
+
+def test_sweep_to_zarr_checks(monkeypatch, capsys):
+    """
+    The summary warns about MHz frequencies, dB magnitudes and a missing
+    phase.
+    """
+    from citkid.vna import sweep_to_zarr as imp
+    f = np.linspace(500., 600., 1000)
+    info = imp.describe(*imp.clean(f, 20 * np.ones(1000) + 120))
+    w = ' '.join(info['warnings'])
+    assert 'MHz' in w and 'dB' in w and 'no usable phase' in w
+    assert info['spacing'] == 'linear'
+    with pytest.raises(ValueError, match = 'different lengths'):
+        imp.clean(f, f[:-1])
+
+
+def test_sweep_to_zarr_no_phase(tmp_path):
+    """
+    A sweep without phase (|S21| only) is converted, its listed resonances
+    are saved unfit (NaN parameters, a magnitude-only gain), and the
+    export has magnitude_only 1, q = 0 and mask_reason 'no phase'.
+    """
+    h5py = pytest.importorskip('h5py')
+    from citkid.crs.sim import simulate_vna_store
+    from citkid.vna import sweep_to_zarr as imp
+    from citkid.vna.report import export_vna_report
+    small = dict(f_lo = 1.0e9, f_hi = 1.1e9, n_banks = 1, n_per_bank = 10,
+                 pair_frac = 0.)
+    _, truth = asyncio.run(simulate_vna_store(
+        tmp_path / 'sim.zarr', device_kwargs = small, verbose = False))
+    f, z = dl.load_vna_sweep(dl.open_store(tmp_path / 'sim.zarr'), 0)
+    f, z = imp.clean(f, np.abs(z))
+    info = imp.describe(f, z)
+    assert info['phase_problem'] == 'missing'
+    path = dl.store_path(str(tmp_path), 'cdx', 'devM')
+    imp.sweep_to_zarr(path, 'devM', 'cdx', f, z, info)
+    # As if found with --finder auto and checked by hand
+    dl.write_array(dl.open_store(path, mode = 'a')['vna0'], 'fres_auto',
+                   truth.fr.values)
+    m2 = load_script('2_find_resonances.py')
+    assert m2.main(m2.parse_args(['--store', str(path), '--no-manual'])) == 0
+    root = dl.open_store(path)
+    fit = root['vna0/full_sweep_fit']
+    assert fit.attrs['no_phase'] and fit.attrs['phase_problem'] == 'missing'
+    assert np.isnan(fit['Qi'][:]).all() and not fit['valid_fr'][:].any()
+    assert root['resonators0']['fres_all'].shape[0] == len(truth)
+    export_vna_report(path, tmp_path / 'report')
+    me = load_script('export_s21_h5.py')
+    out = me.main(me.parse_args(['--store', str(path), '--no-gui', '--out',
+                                 str(tmp_path)]))
+    with h5py.File(out, 'r') as fh:
+        np.testing.assert_allclose(fh['fr'][:], np.sort(truth.fr.values))
+        for c in ('Qi', 'Qc', 'phi'):
+            assert np.isnan(fh[c][:]).all()
+        assert set(fh['mask_reason'][:].astype(str)) == {'no phase'}
+        assert fh.attrs['magnitude_only'] == 1
+        assert not fh['q'][:].any()
+        # |S21| / |gain|: the baseline is ~1
+        assert abs(np.median(fh['i'][:]) - 1) < 0.05
 
 
 def test_add_loop_psds(photon_store, monkeypatch, capsys):

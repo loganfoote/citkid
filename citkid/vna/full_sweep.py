@@ -1205,7 +1205,11 @@ def run_full_sweep_fit(
     Raises:
     KeyError: if the group has no 'fres_manual'.
     FileExistsError: if 'full_sweep_fit' exists and ``overwrite`` is False.
-    ValueError: if the sweep has no usable phase.
+
+    A sweep without usable phase (``sweep_info.phase_problem``) can't be
+    fit: the listed frequencies are saved as fr with every other parameter
+    NaN (fit status 'not fit: no phase (...)', ``no_phase`` attribute
+    True) and a magnitude-only gain (``_save_not_fit``).
     """
     from .. import CODE_INFO, __version__
     t0 = time.time()
@@ -1222,8 +1226,9 @@ def run_full_sweep_fit(
     f, z, corr_length = prepare_full_sweep(f, z)
     problem, pinfo = phase_problem(z)
     if problem:
-        raise ValueError(f'the sweep has no usable phase ({problem}): it '
-                         'cannot be fit')
+        return _save_not_fit(f, z, fres, zarr_grp, problem, pinfo,
+                             corr_length, t0, fit_nonlinear, downward,
+                             kwargs)
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
         res, gain, info = fit_full_sweep(
@@ -1257,7 +1262,7 @@ def run_full_sweep_fit(
     out.attrs.update(to_jsonable(dict(
         created = time.strftime('%Y-%m-%d %H:%M:%S'),
         citkid_version = __version__, code = CODE_INFO,
-        source = 'fres_manual',
+        source = 'fres_manual', no_phase = False,
         fit_nonlinear = fit_nonlinear, downward = downward,
         settings = settings, sweep_metrics = metrics, notes = notes,
         range = rinfo['range'],
@@ -1266,6 +1271,77 @@ def run_full_sweep_fit(
                           'n_cut_high', 'n_between', 'overlapping',
                           'period')},
         q_variation = rinfo['q'],
+        report = report)))
+    return res, report
+
+def _save_not_fit(f, z, fres, zarr_grp, problem, pinfo, corr_length, t0,
+                  fit_nonlinear, downward, kwargs):
+    """
+    Save the result of a sweep without usable phase, which can't be fit:
+    ``full_sweep_fit`` as ``run_full_sweep_fit`` writes it, with the listed
+    frequencies as fr, every other parameter NaN, fit status
+    'not fit: no phase (<problem>)' and no parameter valid, and a
+    magnitude-only gain (``gain.fit_magnitude_baseline``, real) so the
+    gain-removed |S21| can still be drawn and exported.
+
+    Parameters:
+    f, z (np.array): the prepared sweep.
+    fres (np.array): ``fres_manual``.
+    zarr_grp (zarr.Group): the sweep group.
+    problem (str): 'missing' or 'fake' (``sweep_info.phase_problem``).
+    pinfo (dict): ``phase_problem`` info.
+    corr_length (int): ``prepare_full_sweep`` correlation length.
+    t0 (float): start time (``time.time()``).
+    fit_nonlinear, downward (bool): ``run_full_sweep_fit`` arguments.
+    kwargs (dict): ``run_full_sweep_fit`` keyword arguments.
+
+    Returns:
+    res (pd.DataFrame): the table saved (``FIT_COLUMNS``).
+    report (str): the printed description.
+    """
+    from .. import CODE_INFO, __version__
+    from .gain import fit_magnitude_baseline
+    n = len(fres)
+    res = pd.DataFrame({c: np.full(n, np.nan) for c in FIT_COLUMNS})
+    res['fres_input'] = fres
+    res['fr'] = fres
+    res['fit_status'] = np.full(n, f'not fit: no phase ({problem})',
+                                dtype = object)
+    res['flags'] = np.full(n, '', dtype = object)
+    res['group'] = -1
+    gain, ginfo = fit_magnitude_baseline(f, np.abs(z),
+                                         np.sort(fres) if n else None)
+    note = (f'no usable phase ({problem}): resonances not fit, '
+            'frequencies only; the gain is |gain| only')
+    report = f'Full VNA sweep: {n} resonances listed, not fit ({note})'
+    print(report)
+    if 'full_sweep_fit' in zarr_grp:
+        del zarr_grp['full_sweep_fit']
+    out = zarr_grp.create_group('full_sweep_fit')
+    for c in FIT_COLUMNS:
+        if c in ('fit_status', 'flags'):
+            arr = out.create_array(c, shape = (n,), dtype = str,
+                                   fill_value = '')
+            if n:
+                arr[:] = res[c].values.astype(str)
+        elif c == 'group':
+            out.create_array(c, data = res[c].values.astype(np.int64))
+        else:
+            out.create_array(c, data = res[c].values.astype(np.float64))
+    for name in ('valid_fr', 'valid_Qi', 'valid_Qc', 'valid_phi'):
+        out.create_array(name, data = np.zeros(n, dtype = bool))
+    g = out.create_group('gain')
+    g.create_array('f', data = f)
+    g.create_array('gain', data = gain.astype(np.complex128))
+    settings = dict(kwargs, corr_length = corr_length,
+                    runtime_s = round(time.time() - t0, 1),
+                    gain = dict(ginfo, magnitude_only = True))
+    out.attrs.update(to_jsonable(dict(
+        created = time.strftime('%Y-%m-%d %H:%M:%S'),
+        citkid_version = __version__, code = CODE_INFO,
+        source = 'fres_manual', no_phase = True, phase_problem = problem,
+        phase_info = pinfo, fit_nonlinear = fit_nonlinear,
+        downward = downward, settings = settings, notes = [note],
         report = report)))
     return res, report
 

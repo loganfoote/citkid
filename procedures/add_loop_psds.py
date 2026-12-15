@@ -7,8 +7,8 @@ does now; the group's Sxx stays as it was). Groups that have them are
 skipped.
 
 Usage:
-    python add_loop_psds.py --store Z:/cd/deviceA_screen.zarr
-    python add_loop_psds.py --store Z:/cd/deviceA_screen.zarr --psd 0
+    python add_loop_psds.py --store ~/data/cd/deviceA_screen.zarr
+    python add_loop_psds.py --store ~/data/cd/deviceA_screen.zarr --psd 0
 """
 import argparse
 import os

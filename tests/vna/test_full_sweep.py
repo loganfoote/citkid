@@ -546,13 +546,29 @@ def test_sweep_snr_edge_cases():
     np.testing.assert_allclose(out.snr, [10., 50 / 3, 10.])
 
 def test_run_full_sweep_fit_no_phase(tmp_path):
-    """Check that a sweep with no phase is refused."""
+    """
+    A sweep with no phase is not fit: fr is the listed frequency, the
+    other parameters are NaN, nothing is valid, and the gain is the real
+    |gain| (the baseline of |S21|).
+    """
     f, z = _sweep([FA], [0.6])
     grp = zarr.open_group(str(tmp_path / 'sweep.zarr'), mode = 'a')
     grp.create_array('fres_manual', data = np.array([FA]))
-    with pytest.raises(ValueError, match = 'no usable phase'):
-        fs.run_full_sweep_fit(f, np.abs(z), grp, progress = False)
-    assert 'full_sweep_fit' not in grp
+    res, report = fs.run_full_sweep_fit(f, np.abs(z), grp, progress = False)
+    assert 'no usable phase (missing)' in report
+    out = grp['full_sweep_fit']
+    assert out.attrs['no_phase'] and out.attrs['phase_problem'] == 'missing'
+    np.testing.assert_array_equal(out['fr'][:], [FA])
+    assert np.isnan(out['Qi'][:]).all() and np.isnan(out['Qr'][:]).all()
+    assert out['fit_status'][0] == 'not fit: no phase (missing)'
+    for name in ('valid_fr', 'valid_Qi', 'valid_Qc', 'valid_phi'):
+        assert not out[name][:].any()
+    gain = out['gain/gain'][:]
+    assert not gain.imag.any()
+    far = np.abs(out['gain/f'][:] - FA) > 10 * LW
+    np.testing.assert_allclose(gain.real[far], np.abs(z)[far], rtol = 0.02)
+    fres, qres, Qr = fs.resonator_list(out)
+    np.testing.assert_array_equal(fres, [FA]) and np.isnan(Qr).all()
 
 
 def test_resonator_list(tmp_path):

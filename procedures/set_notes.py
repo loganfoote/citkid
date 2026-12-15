@@ -4,8 +4,8 @@ tuning, a photon result, a PSD set, ...); the report site shows them.
 With no text, lists the notes the store has.
 
 Usage:
-    python set_notes.py --store Z:/cd/deviceA_screen.zarr
-    python set_notes.py --store Z:/cd/deviceA_screen.zarr --path \
+    python set_notes.py --store ~/data/cd/deviceA_screen.zarr
+    python set_notes.py --store ~/data/cd/deviceA_screen.zarr --path \
         photons/dark "laser warmed up during this run"
 """
 import argparse
