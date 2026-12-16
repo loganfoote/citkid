@@ -12,7 +12,9 @@ import matplotlib.pyplot as plt
 import matplotlib
 matplotlib.use('Agg')  # Use non-interactive backend for tests
 
-# Every test here needs a CRS board; deselect them with -m "not crs"
+# Every test here needs a CRS board; deselect them with -m "not crs".
+# Tests marked loopback also need every module's DAC looped back to its ADC;
+# run the rest with -m "crs and not loopback"
 pytestmark = pytest.mark.crs
 
 # Loopback |S21| level checks. With short SMA loopback cables, the median
@@ -437,6 +439,7 @@ async def test_sweep(pytestconfig, monkeypatch):
     assert np.all(np.isnan(z[0]))
 
 @pytest.mark.asyncio
+@pytest.mark.loopback
 @pytest.mark.parametrize("mode", ['direct', 'tmp', 'memory'])
 async def test_stream(pytestconfig, monkeypatch, tmp_path, mode):
     """
@@ -540,6 +543,7 @@ async def test_stream(pytestconfig, monkeypatch, tmp_path, mode):
 # Loopback tests 
 ################################################################################
 @pytest.mark.asyncio 
+@pytest.mark.loopback
 async def test_loopback(pytestconfig, tmp_path):
     """ Placeholder for future loopback tests. 
     Tests all CRS modules in loopback mode across the first and second Nyquist 
@@ -953,6 +957,7 @@ async def test_loopback(pytestconfig, tmp_path):
             shutil.rmtree(ts_path, ignore_errors = True)
 
 @pytest.mark.asyncio
+@pytest.mark.loopback
 async def test_s21_vs_ntones(pytestconfig, tmp_path):
     """
     Tests that the S21 measured at a few probe frequencies on every module
