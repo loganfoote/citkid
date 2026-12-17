@@ -70,7 +70,7 @@ ARES_LIMITS = (-60., -35.)
 FALLBACK_NEAREST = 100
 
 # fq finder
-FRES_UPDATE_METHOD = 'spacing'
+FRES_UPDATE_METHOD = 'spacing_fit'
 NPOINTS_UPDATE = None
 RMV_GAIN_SIMPLE = True
 

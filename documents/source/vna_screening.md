@@ -15,7 +15,7 @@ started").
 | `1_vna_sweep.py` | Once per device or setup | Full VNA sweep | `vna{k}` |
 | `vna_view.py` | After a sweep | Shows a saved sweep | Nothing |
 | `2_find_resonances.py` | After each sweep | Finds, checks and fits the resonances | `full_sweep_fit`, `resonators{k}` |
-| `export_s21_h5.py` | After `2_find_resonances.py` | The sweep as an s21 h5 file (`f`, `i`, `q`, `fres`), for the resonance-finder tools | One `.h5` file |
+| `export_s21_h5.py` | After `2_find_resonances.py` | The sweep and its fitted resonances as a shared result file | `s21_<device>.h5`, `.png` |
 
 ```text
 <device>.zarr/
@@ -144,6 +144,23 @@ failed, fr is the finder's frequency.
 ## Command line
 
 `--sweep k`, `--finder auto`, `--no-manual`, `--redo <step>`.
+
+# export_s21_h5.py: the sweep as a shared result file
+
+Writes one sweep with fitted resonators as `s21_<device>.h5` (the
+gain-removed sweep `f`, `i`, `q`; `fr`, `Qi`, `Qc`, `phi`; `mask_reason`
+says why a parameter is NaN) and a plot `s21_<device>.png`. The store,
+the output folder and, with several fitted sweeps, the sweep are chosen
+in dialogs. `--readme` also writes a `README.txt` describing the file.
+
+A sweep taken without the CRS (another VNA, an old file) can be
+converted to a store with `citkid.vna.sweep_to_zarr` (see its
+docstring); `2_find_resonances.py` and this script then run on it.
+
+## Command line
+
+`--store <path>`, `--out <folder>`, `--vna k`, `--no-plot`, `--readme`,
+`--no-gui`.
 
 # Trying it on simulated data
 

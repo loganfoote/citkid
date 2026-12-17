@@ -3,7 +3,8 @@ import numpy as np
 import warnings 
 
 warnings.warn(
-    "citkid.primecam.noise.cosmic_rays is deprecated and will be removed in version 1.0.0",
+    "citkid.primecam.noise.cosmic_rays is legacy code and may be removed "
+    "in a future version.",
     DeprecationWarning,
     stacklevel=2,
 )

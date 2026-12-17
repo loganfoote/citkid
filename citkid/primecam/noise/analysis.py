@@ -6,7 +6,8 @@ from .cosmic_rays import remove_cosmic_rays
 import warnings
 
 warnings.warn(
-    "citkid.primecam.noise.analysis is deprecated and will be removed in version 1.0.0",
+    "citkid.primecam.noise.analysis is legacy code and may be removed "
+    "in a future version.",
     DeprecationWarning,
     stacklevel=2,
 )

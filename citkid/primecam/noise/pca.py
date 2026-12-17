@@ -3,7 +3,8 @@ import numpy as np
 import warnings 
 
 warnings.warn(
-    "citkid.primecam.noise.pca is deprecated and will be removed in version 1.0.0"
+    "citkid.primecam.noise.pca is legacy code and may be removed "
+    "in a future version. "
     "Please use citkid.xcal.corr module for correlated noise removal.",
     DeprecationWarning,
     stacklevel=2,

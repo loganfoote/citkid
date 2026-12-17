@@ -7,7 +7,8 @@ from ..figures import combine_figs_horz
 import warnings 
 
 warnings.warn(
-    "citkid.primecam.noise.plot is deprecated and will be removed in version 1.0.0",
+    "citkid.primecam.noise.plot is legacy code and may be removed "
+    "in a future version.",
     DeprecationWarning,
     stacklevel=2,
 )
