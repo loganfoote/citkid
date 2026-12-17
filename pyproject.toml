@@ -6,11 +6,11 @@ build-backend = "setuptools.build_meta"
 [project]
 
 name = "citkid"
-version = "1.0.0"
+version = "2.0.0"
 description = "Kinetic Inductance Detector data acquisition and analysis"
 readme = "README.md"
 requires-python = ">=3.12"
-license = {file = "LICENSE.txt"}
+license = {file = "LICENSE"}
 keywords = ["kinetic inductance detector"]
 
   authors = [
@@ -26,8 +26,8 @@ keywords = ["kinetic inductance detector"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
-    "Topic :: Software Development :: Build Tools",
-    "License :: Apache-2.0",
+    "Topic :: Scientific/Engineering :: Physics",
+    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3.12",
 ]
 
@@ -35,37 +35,90 @@ dependencies = [
   "numpy>=1.26.4",
   "scipy>=1.16.3",
   "numba>=0.62.1",
+  # FFTs inside numba-compiled functions (citkid.res.generator)
+  "rocket-fft>=0.3.1",
   "pyfftw>=0.15.1",
 
-  # Plotting / widgets / UI
+  # Plotting / UI
   "matplotlib>=3.10.8",
-  "ipympl>=0.9.8",
-  "ipywidgets>=8.1.8",
-  "pyqtgraph>=0.13.7",
+  "pillow>=12.3.0",
+  "pyqtgraph>=0.14.0",
   "pyqt5>=5.15.11",
 
-  # Notebook environment
-  "jupyterlab>=4.5.0",
+  # Data handling
   "tqdm>=4.67.1",
   "pandas>=2.3.3",
-
-  # Domain-specific libraries
-  "emcee>=3.1.6",
-  "corner>=2.2.3",
-  "paramiko>=4.0.0",
   "zarr>=3.1.5",
+  # s21 h5 export (export_s21_h5.py)
+  "h5py>=3.16.0",
+  "pyyaml>=6.0.3",
+  "psutil>=7.2.2",
+  # zarr's Group.tree()
+  "rich>=15.0.0",
 
-  # Dev/test tools
-  "pytest>=9.0.1",
-
-  # Runtime dependencies installed via pip in conda env
-  "redis>=3.5.3",
+  # Instruments (paramiko is used by citkid.primecam)
+  "paramiko>=4.0.0",
   "rfmux>=1.4.1",
 ]
+
+[project.optional-dependencies]
+# CNN resonance finder for full VNA sweeps (citkid.vna.res_finder_cnn)
+cnn = ["torch>=2.13.0"]
+# Running the tests
+dev = ["pytest>=9.0.1", "pytest-asyncio>=1.4.0", "pytest-cov>=7.1.0"]
+# Running the example notebooks (ipympl: the %matplotlib widget backend)
+notebooks = ["jupyterlab>=4.5.0", "ipympl>=0.9.7"]
 
 [project.urls]
 "Homepage" = "https://github.com/loganfoote/citkid"
 "Bug Reports" = "https://github.com/loganfoote/citkid/issues"
 
 [tool.setuptools]
-package-data = {}
+package-data = {"citkid" = ["icon.png"]}
+
+[tool.uv]
+# uv.lock is the source of truth for the development environment. The
+# constraints below pin the lock to the versions the package is developed
+# and tested against (the same versions environment.yml pins); they do not
+# change the ``>=`` bounds that ``pip install`` users get.
+constraint-dependencies = [
+  "numpy==1.26.4",
+  "scipy==1.16.3",
+  "numba==0.62.1",
+  "rocket-fft==0.3.1",
+  "pyfftw==0.15.1",
+  "matplotlib==3.10.8",
+  "pillow==12.3.0",
+  "pyqtgraph==0.14.0",
+  "pyqt5==5.15.11",
+  "tqdm==4.67.1",
+  "pandas==2.3.3",
+  "zarr==3.1.5",
+  "h5py==3.16.0",
+  "pyyaml==6.0.3",
+  "psutil==7.2.2",
+  "rich==15.0.0",
+  "paramiko==4.0.0",
+  "rfmux==1.4.1",
+  "jupyterlab==4.5.0",
+  "ipympl==0.10.0",
+  "torch==2.13.0",
+  "pytest==9.0.1",
+  "pytest-asyncio==1.4.0",
+  "pytest-cov==7.1.0",
+]
+default-groups = ["dev", "cnn"]
+# Make the lock pick versions that ship wheels for every platform citkid is
+# used on (PyQt5's Qt wheels for Windows stop at 5.15.2, for example).
+required-environments = [
+  "sys_platform == 'win32'",
+  "sys_platform == 'darwin'",
+  "sys_platform == 'linux'",
+]
+
+[dependency-groups]
+# Installed by ``uv sync`` by default: the test tools, JupyterLab and
+# PyTorch (the CNN resonance finder); ``uv sync --no-group cnn`` leaves
+# PyTorch out.
+dev = ["citkid[dev,notebooks]"]
+cnn = ["citkid[cnn]"]

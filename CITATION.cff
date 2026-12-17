@@ -11,8 +11,8 @@ authors:
     orcid: "https://orcid.org/0000-0002-4162-8609"
 repository-code: "https://github.com/loganfoote/citkid"
 license: Apache-2.0
-version: 1.0.0
-date-release: 2026-04-21 
+version: 2.0.0
+date-release: 2026-12-17
 url: "https://github.com/loganfoote/citkid"
 doi: 10.5281/zenodo.19683541 
 identifiers:

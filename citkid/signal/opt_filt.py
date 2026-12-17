@@ -1,7 +1,6 @@
 import numpy as np 
 import pyfftw 
-from scipy.signal import fftconvolve
-from tqdm.auto import tqdm
+from scipy.signal import oaconvolve
 
 # Conventions: lower case = time domain, upper case = frequency domain
 
@@ -58,8 +57,9 @@ def create_opt_filt(a, SJ, nfft):
 
 def apply_opt_filt(s, h):
     """
-    Applies the optimal filter h to the signal timestream s using 
-    FFT convolution.
+    Apply the optimal filter h to the signal timestream s using
+    overlap-add FFT convolution (same result as fftconvolve to rounding,
+    and faster when h is much shorter than s).
 
     Parameters:
     s (np.ndarray, float64, (L,)): Signal timestream.
@@ -75,8 +75,8 @@ def apply_opt_filt(s, h):
     assert len(h) <= len(s), \
         "Length of h must be less than or equal to length of s"
     
-    # apply filter using fftconvolve
-    y = np.roll(fftconvolve(s, h, mode = 'same'), -1)
+    # apply filter using oaconvolve
+    y = np.roll(oaconvolve(s, h, mode = 'same'), -1)
     return y
 
 def create_nsd(s, nfft):
@@ -106,7 +106,11 @@ def create_nsd(s, nfft):
         chunk = s[i:i+nfft]
         X = pyfftw.interfaces.numpy_fft.rfft(chunk)
         X = (np.abs(X)**2) / nfft
-        X[1:-1] *= 2
+        # one-sided: double all bins except DC and (even nfft) Nyquist
+        if nfft % 2 == 0:
+            X[1:-1] *= 2
+        else:
+            X[1:] *= 2
         psd_accum += X
         count += 1
 
@@ -119,10 +123,9 @@ def create_nsd(s, nfft):
 ################################################################################
 ############################## Iterative Procedure #############################
 ################################################################################
-def iterate_of(s, j, start_idx, build_template, get_start_idx,
-               N_iter = 10, verbose = True):
+def iterate_of(s, j, start_idx, build_template, get_start_idx, N_iter = 10):
     """
-    Minimal iterative procedure for creating an optimal filter template.
+    Create an optimal filter template using a minimal iterative procedure.
 
     Parameters:
     s (np.ndarray, float64, (L,)): Signal timestream for extraction.
@@ -134,7 +137,6 @@ def iterate_of(s, j, start_idx, build_template, get_start_idx,
     get_start_idx (callable): Extracts start indices from the filtered
         timestream y and returns an array of shape (K1,).
     N_iter (int): Number of iterations to perform.
-    verbose (bool): Whether to show a progress bar.
 
     Returns: 
     a (np.ndarray, float64, (N_iter + 1, M)): Template timestreams from each
@@ -158,10 +160,7 @@ def iterate_of(s, j, start_idx, build_template, get_start_idx,
     SJ = create_nsd(j, nfft)
     
     # iterate 
-    pbar = range(N_iter) 
-    if verbose:
-        pbar = tqdm(pbar, total = N_iter, leave = False, desc = "OF Iteration")
-    for iter_idx in pbar:
+    for iter_idx in range(N_iter):
         # Create and apply optimal filter
         h = create_opt_filt(a[iter_idx, :], SJ, nfft)
         y = apply_opt_filt(s, h)

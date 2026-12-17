@@ -8,34 +8,70 @@ resonance finder.
 """
 
 import numpy as np
-import h5py
+import zarr
 import pyqtgraph as pg
 from pyqtgraph.Qt import QtCore, QtWidgets, QtGui
-from scipy.signal import find_peaks
 import os
-from .s21_filt import highpass_filter, polynomial_baseline
+import time
+from .s21_filt import filter_mag, find_res_dips
+from ..zarr_util import to_jsonable
+from ..qt_compat import (
+    Qt as _Qt,
+    delete_on_close,
+    fit_window_to_screen,
+    get_qapp,
+    responsive_busy,
+    run_responsive,
+)
 
-
-# No enum helper needed — use string key sequences for portability.
-
-
-def run_res_finder_auto(f, z, outpath, overwrite = False):
+def run_res_finder_auto(f, z, zarr_grp):
     """
     Run the automatic res finder.
-    
+
+    If data already exists (a file at the ``zarr_grp`` path, or 'fres_auto'
+    in the group), a popup asks whether to overwrite it or cancel. Existing
+    results are never loaded.
+
     Parameters:
     f (np.ndarray): Frequency data in Hz.
     z (np.ndarray): Complex S21 data.
-    outpath (str): Path to save results (.h5 file).
-    overwrite (bool): If False, raise error if output file already
-        exists. Default is True.
-        
+    zarr_grp (zarr.Group or str): Zarr group or path to save results.
+        The resonances are saved as 'fres_auto' in the group.
+
     Returns:
     fres (np.ndarray): Found resonant frequencies.
+
+    Raises:
+    RuntimeError: if the user cancels the overwrite popup.
     """
-    finder = AutoResFinder(f, z, outpath, overwrite)
+    finder = AutoResFinder(f, z, zarr_grp)
     finder.run()
     return np.array(finder.fres)
+
+
+def _confirm_overwrite(message):
+    """
+    Ask whether to overwrite existing data or cancel.
+
+    Parameters:
+    message (str): description of the existing data, shown in the popup.
+
+    Returns:
+    overwrite (bool): True if the user chose Overwrite, False if they chose
+        Cancel or closed the popup.
+    """
+    get_qapp("Auto Res Finder")
+    box = QtWidgets.QMessageBox()
+    box.setWindowTitle('Existing Data Found')
+    box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+    box.setText(message + '\n\nOverwrite it, or cancel?')
+    overwrite_btn = box.addButton(
+        'Overwrite', QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
+    cancel_btn = box.addButton(
+        'Cancel', QtWidgets.QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(cancel_btn)
+    (getattr(box, 'exec', None) or box.exec_)()
+    return box.clickedButton() is overwrite_btn
 
 
 class SpinBoxEventFilter(QtCore.QObject):
@@ -43,54 +79,118 @@ class SpinBoxEventFilter(QtCore.QObject):
     Event filter to select all text when spinbox gains focus.
     """
     def eventFilter(self, obj, event):
+        """
+        Select all spinbox text when the watched widget gains focus.
+
+        Parameters:
+        obj (QObject): watched object that received the event.
+        event (QEvent): event delivered to ``obj``.
+
+        Returns:
+        handled (bool): always False, so the event is passed on for normal
+            processing.
+        """
         if event.type() == QtCore.QEvent.Type.FocusIn:
             if hasattr(obj, 'lineEdit'):
                 QtCore.QTimer.singleShot(0, obj.lineEdit().selectAll)
         return False
 
 
-class AutoResFinder:
-    def __init__(self, f, z, outpath, overwrite = True):
+class AutoResFinderWindow(QtWidgets.QMainWindow):
+    """
+    Custom QMainWindow that saves data when window is closed.
+    """
+    def __init__(self, finder=None, *args, **kwargs):
         """
-        Automatic res finder for VNA sweep data.
-        
+        Initialize the main window.
+
+        Parameters:
+        finder (AutoResFinder or None): finder whose ``save_data`` is called
+            when the window closes. If None (default), nothing is saved.
+        *args (tuple): positional arguments passed to ``QMainWindow``.
+        **kwargs (dict): keyword arguments passed to ``QMainWindow``.
+        """
+        super().__init__(*args, **kwargs)
+        delete_on_close(self)  # destroy on the GUI thread when closed
+        self.finder = finder
+    
+    def closeEvent(self, event):
+        """
+        Handle window close event by saving data.
+
+        Parameters:
+        event (QCloseEvent): Qt close event.
+        """
+        if responsive_busy():
+            event.ignore()  # work in progress; close when it has finished
+            return
+        if self.finder is not None:
+            self.finder.save_data()
+        super().closeEvent(event)
+
+
+class AutoResFinder:
+    """
+    Interactive GUI for automatically finding resonances in VNA sweep data.
+
+    The magnitude data is smoothed (highpass, polynomial baseline, or none),
+    and dips are found with ``scipy.signal.find_peaks`` using parameters
+    adjustable in the control panel. Results are saved as 'fres_auto' in a
+    zarr group.
+    """
+    def __init__(self, f, z, zarr_grp):
+        """
+        Initialize the automatic res finder for VNA sweep data.
+
+        If a regular file already exists at the ``zarr_grp`` path, or the
+        group already contains 'fres_auto', a popup asks whether to overwrite
+        it or cancel. Overwriting deletes the file or 'fres_auto' right away;
+        existing results are never loaded.
+
         Parameters:
         f (np.ndarray): Frequency data in Hz (1D array).
         z (np.ndarray): Complex S21 data (1D array).
-        outpath (str): Path to save results (.h5 file).
-        overwrite (bool): If False, raise error if output file already
-            exists. Default is True.
+        zarr_grp (zarr.Group or str): Zarr group or path to save results.
+            The resonances are saved as 'fres_auto' in the group. The parent
+            directory of a path must exist.
 
-        Returns:
-        None
+        Raises:
+        FileNotFoundError: if the parent directory of the path does not
+            exist.
+        RuntimeError: if the user cancels the overwrite popup.
         """
-        self.f = np.asarray(f, dtype = np.float64)
-        self.z = np.asarray(z, dtype = np.complex128)
-        self.outpath = os.path.normpath(os.path.expanduser(outpath))
-        
-        # Check file extension
-        if not self.outpath.lower().endswith('.h5'):
-            raise ValueError(
-                f'Output path must have a .h5 extension, got: {self.outpath}'
-            )
+        # Sort by frequency: the plots and searchsorted assume ascending f
+        f = np.asarray(f, dtype = np.float64)
+        order = np.argsort(f, kind = 'stable')
+        self.f = f[order]
+        self.z = np.asarray(z, dtype = np.complex128)[order]
 
-        # Check output directory exists
-        outdir = os.path.dirname(self.outpath)
-        if outdir and not os.path.isdir(outdir):
-            raise FileNotFoundError(
-                f'Output directory does not exist: {outdir}'
-            )
+        # Resolve zarr_grp to a zarr group
+        if isinstance(zarr_grp, (str, os.PathLike)):
+            zarr_path = os.path.expanduser(str(zarr_grp))
 
-        # Check if file exists
-        if os.path.exists(self.outpath):
-            if not overwrite:
-                msg = (f'Output file {self.outpath} already exists. '
-                       f'Set overwrite=True to overwrite.')
-                raise FileExistsError(msg)
-            else:
-                msg = (f'Warning: {self.outpath} already exists and '
-                       f'will be overwritten on save.')
-                print(msg)
+            # Check if parent directory exists
+            parent_dir = os.path.dirname(zarr_path)
+            if parent_dir and not os.path.isdir(parent_dir):
+                raise FileNotFoundError("Output directory does not exist")
+            
+            # A regular file at the path blocks the zarr directory store
+            if os.path.isfile(zarr_path):
+                if not _confirm_overwrite(
+                        f"A file already exists at\n{zarr_path}"):
+                    raise RuntimeError("User cancelled operation")
+                os.remove(zarr_path)
+
+            self.zarr_group = zarr.open_group(zarr_path, mode = 'a')
+        else:
+            self.zarr_group = zarr_grp
+
+        # Existing results are overwritten (never loaded) if the user agrees
+        if 'fres_auto' in self.zarr_group:
+            if not _confirm_overwrite(
+                    "The zarr group already contains 'fres_auto'."):
+                raise RuntimeError("User cancelled operation")
+            del self.zarr_group['fres_auto']
         
         # Compute magnitude
         self.mag_db = 20 * np.log10(np.abs(self.z))
@@ -111,15 +211,21 @@ class AutoResFinder:
         
         self.fres = []
         self.filtered_mag = self.mag_db.copy()
-        
+
         # Event filter for select-all behavior
         self.event_filter = SpinBoxEventFilter()
-        
+
+        # Debounce timers — created lazily on first use
+        self._range_timer = None
+        self._param_timer = None
+
         # Setup the application
-        self.app = pg.mkQApp("Auto Res Finder")
+        self.app = get_qapp("Auto Res Finder")
         self.setup_ui()
         self.setup_plot()
-        
+
+        # Initial view will be set in setup_plot after plot_filtered is created
+
         try:
             self.update_peaks()
         except Exception as e:
@@ -128,17 +234,12 @@ class AutoResFinder:
         
     def setup_ui(self):
         """
-        Setup the main window and layout.
-
-        Parameters:
-        None
-
-        Returns:
-        None
+        Set up the main window and layout, and show the window.
         """
-        self.win = QtWidgets.QMainWindow()
+        self.win = AutoResFinderWindow(finder=self)
         self.win.setWindowTitle('Auto Resonance Finder - Press H for help')
-        self.win.resize(1400, 800)
+        # Preferred size, shrunk to fit smaller screens, centred
+        fit_window_to_screen(self.win, frac=0.9, size=(1400, 800))
         
         # Central widget with splitter
         central = QtWidgets.QWidget()
@@ -168,13 +269,10 @@ class AutoResFinder:
         
     def setup_controls(self, layout):
         """
-        Setup parameter control widgets.
+        Set up parameter control widgets.
 
         Parameters:
         layout (QVBoxLayout): Layout to add controls to.
-
-        Returns:
-        None
         """
         # Title
         title = QtWidgets.QLabel('<b>Peak Finding Parameters</b>')
@@ -294,7 +392,7 @@ class AutoResFinder:
         # Buttons
         button_layout = QtWidgets.QHBoxLayout()
         
-        save_button = QtWidgets.QPushButton('Save (S)')
+        save_button = QtWidgets.QPushButton('Save (Ctrl+S)')
         save_button.clicked.connect(self.save_data)
         button_layout.addWidget(save_button)
         
@@ -308,7 +406,8 @@ class AutoResFinder:
         layout.addStretch()
         
         # Setup keyboard shortcuts (use string sequences for portability)
-        self.save_action = QtGui.QShortcut(QtGui.QKeySequence("S"), self.win)
+        self.save_action = QtGui.QShortcut(QtGui.QKeySequence("Ctrl+S"),
+                                           self.win)
         self.save_action.activated.connect(self.save_data)
 
         self.help_action = QtGui.QShortcut(QtGui.QKeySequence("H"), self.win)
@@ -317,12 +416,6 @@ class AutoResFinder:
     def update_smoothing_controls(self):
         """
         Show/hide smoothing controls based on selected method.
-
-        Parameters:
-        None
-
-        Returns:
-        None
         """
         method = self.smooth_combo.currentText()
         
@@ -343,30 +436,20 @@ class AutoResFinder:
         
     def on_smoothing_changed(self):
         """
-        Called when smoothing method is changed.
-
-        Parameters:
-        None
-
-        Returns:
-        None
+        Update the smoothing controls and parameters when the smoothing
+        method changes.
         """
         self.update_smoothing_controls()
         self.on_param_changed()
         
     def setup_plot(self):
         """
-        Setup the magnitude plots.
-
-        Parameters:
-        None
-
-        Returns:
-        None
+        Set up the magnitude plots and keyboard shortcuts.
         """
         # Add title
         title = ('<span style="color: #FFF; font-size: 10pt;">'
-                 '<b>Controls:</b> Z/X: Pan | S: Save | H: Help'
+                 '<b>Controls:</b> Z/X: Pan 20% | A/S: Pan 80% | '
+                 'Ctrl+S: Save | H: Help'
                  '</span>')
         self.plot_layout.addLabel(title, col = 0)
         self.plot_layout.nextRow()
@@ -377,9 +460,11 @@ class AutoResFinder:
         self.plot_filtered.showGrid(x = True, y = True, alpha = 0.3)
         self.plot_filtered.getAxis('bottom').setStyle(showValues = False)
         
-        # Plot filtered data
+        # Plot filtered data — initialised empty; _update_curves pushes
+        # only the visible slice on every range-change, so pyqtgraph never
+        # processes the full 1e6-point array during interactive use.
         self.filtered_curve = self.plot_filtered.plot(
-            self.f, self.filtered_mag,
+            [], [],
             pen = pg.mkPen(color = (100, 200, 255), width = 1.5),
             name = 'Filtered'
         )
@@ -387,10 +472,9 @@ class AutoResFinder:
         # Peak markers for filtered plot
         self.peak_markers_filtered = []
         
-        # Connect range change for auto-scaling
-        self.plot_filtered.sigRangeChanged.connect(
-            lambda: self.auto_scale_y(self.plot_filtered, self.filtered_mag)
-        )
+        # Connect range change — single debounced handler covers both plots
+        # (plot_original shares the x-axis via setXLink).
+        self.plot_filtered.sigRangeChanged.connect(self.on_range_changed)
         
         self.plot_layout.nextRow()
         
@@ -400,9 +484,9 @@ class AutoResFinder:
         self.plot_original.setLabel('bottom', 'Frequency', units = 'Hz')
         self.plot_original.showGrid(x = True, y = True, alpha = 0.3)
         
-        # Plot original data
+        # Plot original data — initialised empty; populated by _update_curves
         self.mag_curve = self.plot_original.plot(
-            self.f, self.mag_db,
+            [], [],
             pen = pg.mkPen(color = (150, 150, 150), width = 1),
             name = 'Original'
         )
@@ -410,20 +494,21 @@ class AutoResFinder:
         # Peak markers for original plot
         self.peak_markers_original = []
         
-        # Connect range change for auto-scaling
-        self.plot_original.sigRangeChanged.connect(
-            lambda: self.auto_scale_y(self.plot_original, self.mag_db)
-        )
+        # No separate sigRangeChanged needed — plots share the x-axis
+        # (setXLink) so the single debounced handler on plot_filtered covers
+        # both.
         
         # Link x-axes
         self.plot_original.setXLink(self.plot_filtered)
         
-        # Setup keyboard shortcuts for panning
-        self.pan_left_action = QtGui.QShortcut(QtGui.QKeySequence("Z"), self.win)
-        self.pan_left_action.activated.connect(self.pan_left)
-
-        self.pan_right_action = QtGui.QShortcut(QtGui.QKeySequence("X"), self.win)
-        self.pan_right_action.activated.connect(self.pan_right)
+        # Set initial view so _update_curves can populate the curves on
+        # the first update_peaks call.
+        self.plot_filtered.setXRange(
+            float(self.f[0]), float(self.f[-1]), padding = 0.02
+        )
+        
+        # Setup keyboard shortcuts (after plots are created)
+        self.setup_shortcuts()
         
     def auto_scale_y(self, plot, data):
         """
@@ -431,53 +516,95 @@ class AutoResFinder:
 
         Parameters:
         plot (PlotItem): The plot to scale.
-        data (np.ndarray): The data to scale based on.
-
-        Returns:
-        None
+        data (np.ndarray): The data to scale based on, same length as
+            ``self.f``.
         """
-        x_range = plot.viewRange()[0]
-        x_min, x_max = x_range
-        
-        # Find data within visible range
-        mask = (self.f >= x_min) & (self.f <= x_max)
-        if not np.any(mask):
+        x_min, x_max = plot.viewRange()[0]
+
+        # Binary search — O(log n) regardless of array length
+        lo = int(np.searchsorted(self.f, x_min, side = 'left'))
+        hi = int(np.searchsorted(self.f, x_max, side = 'right'))
+        if lo >= hi:
             return
-        
-        visible_data = data[mask]
-        data_min = np.min(visible_data)
-        data_max = np.max(visible_data)
-        
+
+        visible_data = data[lo:hi]
+        data_min = float(visible_data.min())
+        data_max = float(visible_data.max())
+
         # Add margin
         data_range = data_max - data_min
         margin = data_range * self.margin_factor
-        
+
         plot.setYRange(
             data_min - margin,
             data_max + margin,
             padding = 0
         )
+
+    def _visible_slice(self, x_min, x_max):
+        """
+        Return a slice of the sorted frequency array covering [x_min, x_max].
+
+        Uses binary search — O(log n) regardless of array length.
+
+        Parameters:
+        x_min (float): Left edge of range in Hz.
+        x_max (float): Right edge of range in Hz.
+
+        Returns:
+        sl (slice): Slice into self.f / self.mag_db / self.filtered_mag.
+        """
+        lo = int(np.searchsorted(self.f, x_min, side = 'left'))
+        hi = int(np.searchsorted(self.f, x_max, side = 'right'))
+        return slice(lo, hi)
+
+    def _update_curves(self):
+        """
+        Push only the visible data slice to the filtered and original curves.
+
+        Using a 50% pad on each side prevents blank edges during fast
+        panning.  pyqtgraph then only renders the visible ~1,000 points
+        instead of the full 1e6-point dataset.
+        """
+        if not hasattr(self, 'plot_filtered'):
+            return
+        x_min, x_max = self.plot_filtered.viewRange()[0]
+        span = x_max - x_min
+        sl = self._visible_slice(x_min - 0.5 * span, x_max + 0.5 * span)
+        if sl.start >= sl.stop:
+            return
+        self.filtered_curve.setData(self.f[sl], self.filtered_mag[sl])
+        self.mag_curve.setData(self.f[sl], self.mag_db[sl])
+
+    def on_range_changed(self):
+        """
+        Schedule a plot update when the view range changes (pan/zoom).
+
+        Debounced: coalesces rapid-fire events into a single update every
+        50 ms so the UI stays responsive during continuous mouse drag.
+        """
+        if self._range_timer is None:
+            self._range_timer = QtCore.QTimer()
+            self._range_timer.setSingleShot(True)
+            self._range_timer.timeout.connect(self._do_range_update)
+        self._range_timer.start(50)
+
+    def _do_range_update(self):
+        """
+        Redraw the curves and rescale y after the range debounce delay.
+        """
+        self._update_curves()
+        self.auto_scale_y(self.plot_filtered, self.filtered_mag)
+        self.auto_scale_y(self.plot_original, self.mag_db)
         
     def on_param_changed(self):
         """
-        Called when any parameter is changed.
+        Read the parameter controls and schedule a peak-detection update.
 
-        Parameters:
-        None
-
-        Returns:
-        None
+        Debounced: the peak detection runs 300 ms after the last change.
         """
-        # Show updating status
-        self.status_label.setText(
-            '<span style="color: orange;">Updating...</span>'
-        )
-        self.win.setCursor(_Qt.WaitCursor)
-        
-        # Process events to update UI
-        QtWidgets.QApplication.processEvents()
-        
-        # Update parameters
+        # Capture the latest spinbox values immediately so rapid changes
+        # are not lost while the debounce timer is pending.
         self.params['f_min'] = self.f_min_spin.value() * 1e6
         self.params['f_max'] = self.f_max_spin.value() * 1e6
         self.params['highpass_mhz'] = self.highpass_spin.value()
@@ -486,11 +613,25 @@ class AutoResFinder:
         self.params['width'] = self.width_spin.value()
         self.params['distance'] = self.distance_spin.value()
         self.params['smoothing'] = self.smooth_combo.currentText()
-        
-        # Update peaks
+
+        self.status_label.setText(
+            '<span style="color: orange;">Updating...</span>'
+        )
+
+        # Debounce the expensive smoothing + peak-detection work (300 ms).
+        if self._param_timer is None:
+            self._param_timer = QtCore.QTimer()
+            self._param_timer.setSingleShot(True)
+            self._param_timer.timeout.connect(self._do_param_update)
+        self._param_timer.start(300)
+
+    def _do_param_update(self):
+        """
+        Rerun peak detection after the parameter debounce delay.
+        """
+        self.win.setCursor(_Qt.WaitCursor)
+        QtWidgets.QApplication.processEvents()
         self.update_peaks()
-        
-        # Restore status
         self.status_label.setText(
             '<span style="color: green;">Ready</span>'
         )
@@ -498,99 +639,84 @@ class AutoResFinder:
         
     def apply_smoothing(self):
         """
-        Apply smoothing to magnitude data.
+        Apply smoothing to magnitude data and store it in
+        ``self.filtered_mag``.
+
+        The method is set by ``self.params['smoothing']``: 'highpass',
+        'polynomial', or 'none' (copy of the unsmoothed data).
+        """
+        self.filtered_mag = self._smoothed(self.params)
+
+    def _smoothed(self, params):
+        """
+        Return the smoothed magnitude data (no Qt calls).
 
         Parameters:
-        None
+        params (dict): parameters, as ``self.params``.
 
         Returns:
-        None
+        filtered_mag (np.ndarray): smoothed magnitude (dB).
         """
-        if self.params['smoothing'] == 'highpass':
-            self.filtered_mag = highpass_filter(
-                self.f, self.mag_db, self.params['highpass_mhz']
-            )
-        elif self.params['smoothing'] == 'polynomial':
-            self.filtered_mag = polynomial_baseline(
-                self.f, self.mag_db, self.params['poly_order']
-            )
-        else:  # 'none'
-            self.filtered_mag = self.mag_db.copy()
-            
+        return filter_mag(
+            self.f, self.mag_db, params['smoothing'], params['highpass_mhz'],
+            params['poly_order']
+        )
+
+    def _compute_peaks(self, params):
+        """
+        Smooth the data and find the resonance dips (no Qt calls, so it can
+        run in a worker thread).
+
+        Parameters:
+        params (dict): parameters, as ``self.params``.
+
+        Returns:
+        filtered_mag (np.ndarray): smoothed magnitude (dB).
+        fres (list of float or None): resonance frequencies (Hz), or None if
+            no data is in the frequency range.
+        """
+        filtered_mag = self._smoothed(params)
+        fres = find_res_dips(
+            self.f, filtered_mag, params['height'], params['width'],
+            params['distance'], params['f_min'], params['f_max']
+        )
+        if fres is None:
+            return filtered_mag, None
+        return filtered_mag, fres.tolist()
+
     def update_peaks(self):
         """
         Update peak detection and plot.
 
-        Parameters:
-        None
-
-        Returns:
-        None
+        Results are stored in ``self.fres``. The smoothing and peak finding
+        run in a worker thread (``run_responsive``), so the window keeps
+        responding on long sweeps; the plots are updated afterwards.
         """
-        # Apply smoothing
-        self.apply_smoothing()
-        
-        # Update filtered curve
-        self.filtered_curve.setData(self.f, self.filtered_mag)
-        
-        # Force plot update
-        self.plot_filtered.update()
-        
+        self.filtered_mag, fres = run_responsive(self._compute_peaks,
+                                                 dict(self.params))
+
+        # Update curves with visible slice only
+        self._update_curves()
+
         # Trigger auto-scaling
         self.auto_scale_y(self.plot_filtered, self.filtered_mag)
         self.auto_scale_y(self.plot_original, self.mag_db)
-        
-        # Mask for frequency range
-        mask = (self.f >= self.params['f_min']) & \
-               (self.f <= self.params['f_max'])
-        
-        f_masked = self.f[mask]
-        mag_masked = self.filtered_mag[mask]
-        
-        if len(f_masked) == 0:
+
+        if fres is None:  # no data in the frequency range
             self.fres = []
             self.update_markers()
             return
-        
-        # Calculate width and distance in samples
-        # Width and distance are in kHz/GHz
-        # Convert: (kHz/GHz) * (GHz) = kHz, then * 1e3 = Hz
-        f_center = np.mean([self.params['f_min'], self.params['f_max']])
-        f_center_ghz = f_center / 1e9
-        width_hz = self.params['width'] * f_center_ghz * 1e3
-        distance_hz = self.params['distance'] * f_center_ghz * 1e3
-        
-        # Convert to samples
-        df = np.median(np.diff(f_masked))
-        width_samples = max(1, int(width_hz / df))
-        distance_samples = max(1, int(distance_hz / df))
-        
-        # Find peaks (looking for dips, so invert)
-        peaks, properties = find_peaks(
-            -mag_masked,
-            height = -self.params['height'],
-            width = width_samples,
-            distance = distance_samples
-        )
-        
-        # Convert to frequencies
-        self.fres = f_masked[peaks].tolist()
-        
+        self.fres = fres
+
         # Update markers
         self.update_markers()
-        
+
         # Update info
         self.info_label.setText(f'Peaks found: {len(self.fres)}')
-        
+
     def update_markers(self):
         """
         Update res markers on plots.
-
-        Parameters:
-        None
-
-        Returns:
-        None
         """
         # Remove old markers from filtered plot
         for marker in self.peak_markers_filtered:
@@ -643,133 +769,174 @@ class AutoResFinder:
             self.plot_original.addItem(marker_original)
             self.peak_markers_original.append(marker_original)
             
-    def pan_left(self):
-        """
-        Pan the view to the left by 20% of current width.
-
-        Parameters:
-        None
-
-        Returns:
-        None
-        """
-        x_range = self.plot_filtered.viewRange()[0]
-        width = x_range[1] - x_range[0]
-        shift = -0.2 * width
-        self.plot_filtered.setXRange(
-            x_range[0] + shift,
-            x_range[1] + shift,
-            padding = 0
-        )
-        
-    def pan_right(self):
-        """
-        Pan the view to the right by 20% of current width.
-
-        Parameters:
-        None
-
-        Returns:
-        None
-        """
-        x_range = self.plot_filtered.viewRange()[0]
-        width = x_range[1] - x_range[0]
-        shift = 0.2 * width
-        self.plot_filtered.setXRange(
-            x_range[0] + shift,
-            x_range[1] + shift,
-            padding = 0
-        )
-        
     def save_data(self):
         """
-        Save resonances and parameters to HDF5 file.
+        Save resonances to zarr group.
 
-        Parameters:
-        None
-
-        Returns:
-        None
+        The resonances are written to 'fres_auto' (overwriting any existing
+        array). How they were found goes in a 'res_finder_auto' subgroup
+        (replaced if it exists), as for the CNN finder: attributes
+        ``finder`` ('auto'), ``settings`` (``self.params``), ``n_found``,
+        and ``created``.
         """
         fres_array = np.array(self.fres, dtype = np.float64)
-        
-        with h5py.File(self.outpath, 'w') as hf:
-            hf.create_dataset('fres', data = fres_array)
-            # Save parameters
-            for key, val in self.params.items():
-                hf.attrs[key] = val
-        
-        print(f"Saved {len(self.fres)} resonances to {self.outpath}")
-        
+        record = dict(finder = 'auto', settings = dict(self.params),
+                      n_found = len(fres_array),
+                      created = time.strftime('%Y-%m-%d %H:%M:%S'))
+
+        def write():
+            """
+            Write the resonances and parameters (no Qt calls).
+            """
+            self.zarr_group.create_array(
+                'fres_auto',
+                data = fres_array,
+                overwrite = True
+                )
+            # Record how they were found, in one metadata write
+            if 'res_finder_auto' in self.zarr_group:
+                del self.zarr_group['res_finder_auto']
+            self.zarr_group.create_group('res_finder_auto').attrs.update(
+                to_jsonable(record))
+
+        # In a worker thread, so the window keeps responding on slow drives
+        run_responsive(write)
+        print(f"Saved {len(self.fres)} resonances to zarr group")
+
     def quit_and_save(self):
         """
-        Save data and close the application.
+        Close the window, which saves the data and ends the event loop.
 
-        Parameters:
-        None
-
-        Returns:
-        None
+        This does exactly what the window's X button does: ``closeEvent``
+        saves (once), and closing the last window ends ``app.exec()``.
         """
-        self.save_data()
         self.win.close()
-        self.app.quit()
         
     def show_help(self):
         """
-        Display help dialog.
+        Toggle the help panel on/off.
+        """
+        if not hasattr(self, '_help_dlg'):
+            self._help_dlg = self._build_help_dialog()
+        if self._help_dlg.isVisible():
+            self._help_dlg.hide()
+        else:
+            dlg = self._help_dlg
+            dlg.adjustSize()
+            dlg.show()
+            # Centre within the main window
+            _parent_center = self.win.frameGeometry().center()
+            _dlg_frame = dlg.frameGeometry()
+            _dlg_frame.moveCenter(_parent_center)
+            dlg.move(_dlg_frame.topLeft())
 
-        Parameters:
-        None
+    def _build_help_dialog(self):
+        """
+        Create the floating help dialog (created lazily on first use).
 
         Returns:
-        None
+        dlg (QDialog): help dialog, not yet shown.
         """
-        help_text = """
-        <h3>Auto Resonance Finder Help</h3>
-        <p><b>Controls:</b></p>
-        <ul>
-        <li>Adjust parameters in right panel to tune resonance detection</li>
-        <li><b>Z/X:</b> Pan left/right</li>
-        <li><b>Mouse Wheel:</b> Zoom</li>
-        <li><b>S:</b> Save results</li>
-        <li><b>H:</b> Show this help</li>
-        </ul>
-        <p><b>Parameters:</b></p>
-        <ul>
-        <li><b>Frequency Range:</b> Limit search to this range</li>
-        <li><b>Smoothing Method:</b></li>
-        <ul>
-        <li><b>highpass:</b> Remove slow baseline drift (cutoff in MHz)</li>
-        <li><b>polynomial:</b> Subtract polynomial baseline (order)</li>
-        <li><b>none:</b> No smoothing</li>
-        </ul>
-        <li><b>Height:</b> Minimum peak depth (dB below baseline)</li>
-        <li><b>Width:</b> Min peak width (kHz/GHz)</li>
-        <li><b>Distance:</b> Min spacing (kHz/GHz)</li>
-        </ul>
-        <p><b>Status:</b> {0} peaks found</p>
-        <p><b>Output:</b> {1}</p>
-        """.format(len(self.fres), self.outpath)
+        dlg = QtWidgets.QDialog(self.win)
+        dlg.setWindowTitle("Auto Resonance Finder Help (H to close)")
+        layout = QtWidgets.QVBoxLayout(dlg)
+        lbl = QtWidgets.QLabel(
+            "<h3>Auto Resonance Finder Controls</h3>"
+            "<p><b>Controls:</b></p>"
+            "<ul>"
+            "<li>Adjust parameters in the right panel to tune resonance "
+            "detection</li>"
+            "<li><b>Z/X:</b> Pan left/right by 20%</li>"
+            "<li><b>A/S:</b> Pan left/right by 80%</li>"
+            "<li><b>Mouse Wheel:</b> Zoom in/out</li>"
+            "<li><b>Ctrl+S:</b> Save results</li>"
+            "<li><b>H:</b> Toggle this help panel</li>"
+            "</ul>"
+            "<p><b>Parameters:</b></p>"
+            "<ul>"
+            "<li><b>Frequency Range:</b> Limit peak search to this range</li>"
+            "<li><b>Smoothing Method:</b></li>"
+            "<ul>"
+            "<li><b>highpass:</b> Remove slow baseline drift "
+            "(cutoff in MHz)</li>"
+            "<li><b>polynomial:</b> Subtract polynomial baseline (order)</li>"
+            "<li><b>none:</b> No smoothing</li>"
+            "</ul>"
+            "<li><b>Height:</b> Minimum peak depth (dB below baseline)</li>"
+            "<li><b>Width:</b> Minimum peak width (kHz/GHz)</li>"
+            "<li><b>Distance:</b> Minimum spacing between peaks (kHz/GHz)</li>"
+            "</ul>"
+        )
+        lbl.setTextFormat(_Qt.RichText)
+        lbl.setWordWrap(False)
+        layout.addWidget(lbl)
+        close_btn = QtWidgets.QPushButton("Close (H)")
+        close_btn.clicked.connect(dlg.hide)
+        layout.addWidget(close_btn)
+        _sc = QtGui.QShortcut(QtGui.QKeySequence("H"), dlg)
+        _sc.activated.connect(dlg.hide)
+        return dlg
+    
+    def setup_shortcuts(self):
+        """
+        Set up keyboard shortcuts for panning (Z/X: 20%, A/S: 80%).
+        """
+        # Pan shortcuts (20% pan by Z/X, 80% pan by A/S)
+        self.pan_left_action = QtGui.QShortcut(QtGui.QKeySequence("Z"),
+                                               self.win)
+        self.pan_left_action.activated.connect(self.pan_left)
+        self.pan_right_action = QtGui.QShortcut(QtGui.QKeySequence("X"),
+                                                self.win)
+        self.pan_right_action.activated.connect(self.pan_right)
+        self.fast_pan_left_action = QtGui.QShortcut(QtGui.QKeySequence("A"),
+                                                    self.win)
+        self.fast_pan_left_action.activated.connect(self.fast_pan_left)
+        self.fast_pan_right_action = QtGui.QShortcut(QtGui.QKeySequence("S"),
+                                                     self.win)
+        self.fast_pan_right_action.activated.connect(self.fast_pan_right)
+    
+    def _pan(self, fraction):
+        """
+        Shift the x-axis by *fraction* of the current view width.
         
-        msg = QtWidgets.QMessageBox()
-        msg.setWindowTitle("Auto Resonance Finder Help")
-        msg.setTextFormat(_Qt.RichText)
-        msg.setText(help_text)
-        msg.exec()
+        Parameters:
+        fraction (float): Fraction of current view width to pan by
+            (positive = right, negative = left).
+        """
+        x0, x1 = self.plot_filtered.viewRange()[0]
+        shift = fraction * (x1 - x0)
+        self.plot_filtered.setXRange(x0 + shift, x1 + shift, padding=0)
+    
+    def pan_left(self):
+        """
+        Pan the view to the left by 20% of current width (Z key).
+        """
+        self._pan(-0.2)
+    
+    def pan_right(self):
+        """
+        Pan the view to the right by 20% of current width (X key).
+        """
+        self._pan(0.2)
+    
+    def fast_pan_left(self):
+        """
+        Pan the view to the left by 80% of current width (A key).
+        """
+        self._pan(-0.8)
+    
+    def fast_pan_right(self):
+        """
+        Pan the view to the right by 80% of current width (S key).
+        """
+        self._pan(0.8)
         
     def run(self):
         """
         Start the application event loop.
-
-        Parameters:
-        None
-
-        Returns:
-        None
         """
         print("Starting Auto Resonance Finder...")
-        print(f"Output file: {self.outpath}")
+        print(f"Output: {self.zarr_group.store}")
         print("Press 'H' for help")
         
         self.app.exec()

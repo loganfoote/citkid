@@ -1,24 +1,23 @@
 """
-Pre-assembled interactive session for the ts_analysis pipeline.
+Launch an interactive session for the ts_analysis pipeline.
 
-This module wires together the panels registered for the steps defined in
-``pipeline/templates/ts_analysis.yaml``:
+The panels match the steps in ``pipeline/templates/analysis_ts.yaml``
+(``make_fr_spans`` runs without a panel):
 
-    1 + 2. make_fr_spans + fit_gain          → :class:`~.gain.GainFitPanel`
-    3–5.   fit_iq_circle + get_idx_t
-           + get_theta_phase_offset          → :class:`~.circ.CircleFitPanel`
-    6–7.   get_xcal_mask + fit_x_theta       → :class:`~.xcal.XCalPanel`
+    ``fit_gain`` -> ``GainFitPanel``
+    ``fit_iq_circle``, ``get_idx_t``, ``get_theta_phase_offset``
+        -> ``CircleFitPanel``
+    ``get_xcal_mask``, ``fit_x_theta`` -> ``XCalPanel``
 
-Usage
------
-::
+With the 'ts_fixed_theta' analysis
+(``pipeline/templates/analysis_ts_fixed_theta.yaml``), the last panel is
+``XCalFixedThetaPanel`` (``get_xcal_mask_fixed_theta``, ``fit_x_theta``).
 
-    from citkid.pipeline.interactive.ts_analysis import run_ts_analysis
-    run_ts_analysis(AR, data_idx=0)
+``run_ts_analysis`` is ``core.run_interactive`` with this panel grouping.
 
-The function is equivalent to calling :func:`~.core.run_interactive` with
-the correct panel grouping for the ts_analysis YAML, but gives a cleaner
-one-liner interface.
+Examples:
+    from citkid.pipeline import run_ts_analysis
+    run_ts_analysis(AR, start_idx=0)
 """
 
 from .core import run_interactive
@@ -26,38 +25,74 @@ from .core import run_interactive
 from . import gain   # noqa: F401 — registers GainFitPanel
 from . import circ   # noqa: F401 — registers CircleFitPanel
 from . import xcal   # noqa: F401 — registers XCalPanel
+from . import xcal_fixed_theta  # noqa: F401 — registers XCalFixedThetaPanel
 
-# Step grouping that matches ts_analysis.yaml
+# Step grouping that matches analysis_ts.yaml
 _TS_PANELS = [
     ('fit_gain',),
     ('fit_iq_circle', 'get_idx_t', 'get_theta_phase_offset'),
     ('get_xcal_mask', 'fit_x_theta'),
 ]
+# ... and analysis_ts_fixed_theta.yaml
+_TS_FIXED_THETA_PANELS = _TS_PANELS[:2] + [
+    ('get_xcal_mask_fixed_theta', 'fit_x_theta'),
+]
 
 
-def run_ts_analysis(AR, start_idx=0, data_idxs=None, title="TS Analysis",
-                    ui_scale=1.0, plot_scale=1.0):
+def ts_panels(AR):
     """
-    Launch the interactive ts_analysis window.
-
-    This is a convenience wrapper for run_interactive that pre-sets the panel
-    grouping to match pipeline/templates/ts_analysis.yaml.
+    Return the TS panel grouping for a runner's analysis path.
 
     Parameters:
-    AR (AnalysisRunner): Runner whose DS already has the calibration pipeline
-        loaded and whose analysis_steps include the ts_analysis steps
-        (make_fr_spans through fit_x_theta).
-    start_idx (int): Index into data_idxs to start at. Default 0.
-    data_idxs (list of int or None): Ordered sequence of data indices to step
-        through with the navigation buttons. None uses all rows.
-    title (str): Window title. Default 'TS Analysis'.
-    ui_scale (float): Scales text and widget chrome. 1.0 is the default size.
-    plot_scale (float): Scales the minimum height of plot areas. 1.0 is the
-        default.
+    AR (AnalysisRunner): runner with the 'ts' or 'ts_fixed_theta' analysis.
 
     Returns:
-    win (InteractiveAnalysisWindow): The created (and already shown) window.
+    panels (list of tuple of str): ``_TS_FIXED_THETA_PANELS`` if the path
+        has ``get_xcal_mask_fixed_theta``, otherwise ``_TS_PANELS``.
     """
-    return run_interactive(AR, panels=_TS_PANELS, start_idx=start_idx,
-                           data_idxs=data_idxs, title=title, ui_scale=ui_scale,
-                           plot_scale=plot_scale)
+    try:
+        names = [step_dict['task'].name for step_dict in AR.path]
+    except Exception:
+        names = []
+    if 'get_xcal_mask_fixed_theta' in names:
+        return list(_TS_FIXED_THETA_PANELS)
+    return list(_TS_PANELS)
+
+
+def run_ts_analysis(
+    AR, start_idx=0, data_idxs=None, title="TS Analysis", ui_scale=1.0,
+    plot_scale=1.0
+):
+    """
+    Launch the interactive TS analysis window.
+
+    This wraps ``run_interactive`` with the panel grouping that matches
+    the runner's analysis, ``pipeline/templates/analysis_ts.yaml`` or
+    ``analysis_ts_fixed_theta.yaml`` (see ``ts_panels``).
+
+    Parameters:
+    AR (AnalysisRunner): runner whose ``DS`` has the calibration pipeline
+        loaded and whose ``analysis_steps`` include ``fit_gain``,
+        ``fit_iq_circle``, ``get_idx_t``, ``get_theta_phase_offset``,
+        ``get_xcal_mask`` (or ``get_xcal_mask_fixed_theta``), and
+        ``fit_x_theta``.
+    start_idx (int): index into ``data_idxs`` to start at. Default is 0.
+    data_idxs (list of int or None): data indices to step through with the
+        navigation buttons, in order. None (default) uses every row.
+    title (str): window title. Default is 'TS Analysis'.
+    ui_scale (float): scaling factor for UI elements. Default is 1.0.
+    plot_scale (float): scaling factor for plot heights. Default is 1.0.
+
+    Returns:
+    window (InteractiveAnalysisWindow): the window, returned after it is
+        closed (the Qt event loop blocks until then).
+    """
+    return run_interactive(
+        AR,
+        panels=ts_panels(AR),
+        start_idx=start_idx,
+        data_idxs=data_idxs,
+        title=title,
+        ui_scale=ui_scale,
+        plot_scale=plot_scale,
+    )

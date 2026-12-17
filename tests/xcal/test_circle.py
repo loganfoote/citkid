@@ -67,6 +67,18 @@ def test_get_theta_phase_offset(zt_rmv, origin, theta_exp):
         assert np.isclose(theta, np.float64(theta_exp), 
                           equal_nan = True)
 
+@pytest.mark.parametrize("theta0", [-0.02, 0.0, 0.02, 1.0])
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_get_theta_phase_offset_centers_theta_near_zero(theta0, seed):
+    # Theta clustered near 0: sorting complex values by real part (as
+    # np.median of a complex array does) would pick a point at +-|theta|
+    rng = np.random.default_rng(seed)
+    theta = theta0 + rng.normal(0, 0.05, 1001)
+    origin = 0.5 + 0.2j
+    zt_rmv = origin + 0.3 * np.exp(1j * theta)
+    offset = circle.get_theta_phase_offset(zt_rmv, origin)
+    assert offset == pytest.approx(np.median(theta), abs = 3e-3)
+
 @pytest.mark.parametrize("zt_rmv,origin", [
     (['a', 1], 0 + 1j),  # non-numeric zt_rmv
     ([1], 'a'),  # non-numeric origin
@@ -181,10 +193,10 @@ def test_convert_to_A_invalid_input(z):
 ################################################################################
 x = np.arange(0, 10, 0.1)
 y = np.sin(x)
-freq_exp, y_exp = get_psd(y, dt = 0.1, get_frequencies = True)
+freq_exp, y_exp = get_psd(y, dt = 0.1, return_freqs = True)
 y_exp = 10 * np.log10(y_exp)
 
-m = "theta,A,radius,dt,get_freqs,freq_exp,spar_exp,sper_exp"
+m = "theta,A,radius,dt,return_freqs,freq_exp,spar_exp,sper_exp"
 @pytest.mark.parametrize(m, [
     ([1], [1], 1, 0.5, True, [0], [0], [0]),
     ([1], [1], 1, 0.5, False, None, [0], [0]),
@@ -194,9 +206,10 @@ m = "theta,A,radius,dt,get_freqs,freq_exp,spar_exp,sper_exp"
     (y, y, 1, 0.1, True, freq_exp, y_exp, y_exp),
     ([10], [1], -1, 0.5, True, [0], [20], [0]),  # negative radius symmetry
 ])
-def test_get_spar_sper(theta, A, radius, dt, get_freqs, 
-                       freq_exp, spar_exp, sper_exp):    
-    freq, spar, sper = circle.get_spar_sper(theta, A, radius, dt, get_freqs)
+def test_get_spar_sper(
+    theta, A, radius, dt, return_freqs, freq_exp, spar_exp, sper_exp
+):    
+    freq, spar, sper = circle.get_spar_sper(theta, A, radius, dt, return_freqs)
 
     assert isinstance(spar, np.ndarray)
     assert isinstance(sper, np.ndarray)
@@ -204,7 +217,7 @@ def test_get_spar_sper(theta, A, radius, dt, get_freqs,
     assert spar.dtype == np.float64
     assert sper.dtype == np.float64
     assert spar.shape == sper.shape
-    if get_freqs:
+    if return_freqs:
         assert isinstance(freq, np.ndarray)
         assert freq.dtype == np.float64
         assert freq.shape == spar.shape
@@ -215,11 +228,11 @@ def test_get_spar_sper(theta, A, radius, dt, get_freqs,
                        rtol = 1e-7, equal_nan = True)
     assert np.allclose(sper, np.array(sper_exp, dtype = np.float64), 
                        rtol = 1e-7, equal_nan = True)
-    if get_freqs:
+    if return_freqs:
         assert np.allclose(freq, np.array(freq_exp, dtype = np.float64), 
                            rtol = 1e-7)
         
-@pytest.mark.parametrize("theta,A,radius,dt,get_freqs", [
+@pytest.mark.parametrize("theta,A,radius,dt,return_freqs", [
     (['a', 1, -1], [1], 1, 0.5, True),  # non-numeric theta
     ([1], ['a', 1, -1], 1, 0.5, True),  # non-numeric A
     ([1], [1], 'a', 0.5, True),  # non-numeric radius
@@ -231,9 +244,9 @@ def test_get_spar_sper(theta, A, radius, dt, get_freqs,
     ([1], [np.nan], 1, 0.5, True),  # non-finite value in A
     ([1], [1], 1, -1, True),  # negative dt
 ])
-def test_get_spar_sper_invalid_input(theta, A, radius, dt, get_freqs):
+def test_get_spar_sper_invalid_input(theta, A, radius, dt, return_freqs):
     with pytest.raises(Exception):
-        circle.get_spar_sper(theta, A, radius, dt, get_freqs)
+        circle.get_spar_sper(theta, A, radius, dt, return_freqs)
 
 ################################################################################
 ############################### circle_objective ###############################
@@ -241,7 +254,8 @@ def test_get_spar_sper_invalid_input(theta, A, radius, dt, get_freqs):
 @pytest.mark.parametrize("A,B,R,x,y", [
     (0.0, 0.0, 1.0, np.array([1, 0, -1, 0], dtype = np.float64),
      np.array([0, 1, 0, -1], dtype = np.float64)),
-    (1.0, -2.0, 3.0, np.array([1.0 + 3.0, 1.0, 1.0 - 3.0, 1.0], dtype = np.float64),
+    (1.0, -2.0, 3.0,
+     np.array([1.0 + 3.0, 1.0, 1.0 - 3.0, 1.0], dtype = np.float64),
      np.array([-2.0, -2.0 + 3.0, -2.0, -2.0 - 3.0], dtype = np.float64)),
 ])
 def test_circle_objective_zero_on_true_circle(A, B, R, x, y):

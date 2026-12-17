@@ -258,6 +258,40 @@ def test_get_modules_empty_indices(monkeypatch):
     assert result == []
 
 ################################################################################
+################################## dbm_to_vrms #################################
+################################################################################
+def test_dbm_to_vrms():
+    # 0 dBm across 50 Ohms is sqrt(50 * 1e-3) V RMS
+    assert np.isclose(util.dbm_to_vrms(0), np.sqrt(0.05))
+    p_dbm = np.array([-50., -20., 7.])
+    vrms = util.dbm_to_vrms(p_dbm)
+    assert np.allclose(10 * np.log10(vrms ** 2 / 50 * 1e3), p_dbm)
+
+def test_counts_to_s21_matches_rfmux_dbm():
+    """
+    A received tone at the same power as the written tone has |S21| = 1 for
+    both the sweep conversion and the streamed counts_to_s21, using rfmux's
+    conversion from readout counts to dBm.
+    """
+    import rfmux.core.transferfunctions as tf
+    ares = np.array([-50., -30.])
+    # Readout counts of a received tone with power ares
+    roc = np.sqrt(2) * util.dbm_to_vrms(ares) / tf.VOLTS_PER_ROC
+    assert np.allclose(tf.convert_roc_to_dbm(roc), ares)
+
+    # Sweep: counts -> RMS volts in _sweep, then / dbm_to_vrms in CRS.sweep
+    s21_sweep = roc * tf.VOLTS_PER_ROC / np.sqrt(2) / util.dbm_to_vrms(ares)
+    assert np.allclose(s21_sweep, 1)
+
+    # Streaming: stream counts are 256x readout counts
+    grp = zarr.group()
+    util._write_counts_to_s21_and_dt(
+        grp, 2, {1: np.array([0, 1])}, {1: ares}, 1e-3
+    )
+    s21_stream = 256 * roc * np.array(grp['counts_to_s21'])
+    assert np.allclose(s21_stream, 1)
+
+################################################################################
 ################################ get_sample_freq ###############################
 ################################################################################
 def test_get_sample_freq():
@@ -280,12 +314,6 @@ def test_get_sample_freq_accepts_numpy_int():
         util.get_sample_freq(np.int64(3)), 
         625e6 / (256 * 64 * 2 ** 3)
         )
-
-################################################################################
-################################ parser_to_zarr ################################
-################################################################################
-# NOTE: Tests for parser_to_zarr have been moved to test_parser_to_zarr.py
-# to keep validation and functional tests together in a dedicated file.
 
 ################################################################################
 ############################ estimate_ts_data_size #############################
@@ -327,7 +355,7 @@ def test_estimate_ts_data_size_outputs_mb(capsys):
     raw_label, raw_val, raw_unit = _parse_size_line(out[0])
     proc_label, proc_val, proc_unit = _parse_size_line(out[1])
 
-    assert raw_label.startswith('Raw parser data size')
+    assert raw_label.startswith('Raw streamed data size')
     assert proc_label.startswith('Processed data size')
     assert raw_unit == 'MB'
     assert proc_unit == 'MB'
@@ -357,7 +385,7 @@ def test_estimate_ts_data_size_outputs_gb(capsys):
     raw_label, raw_val, raw_unit = _parse_size_line(out[0])
     proc_label, proc_val, proc_unit = _parse_size_line(out[1])
 
-    assert raw_label.startswith('Raw parser data size')
+    assert raw_label.startswith('Raw streamed data size')
     assert proc_label.startswith('Processed data size')
     assert raw_unit == 'GB'
     assert proc_unit == 'GB'
@@ -368,6 +396,31 @@ def test_estimate_ts_data_size_outputs_gb(capsys):
     )
     assert np.isclose(
         _to_mb(proc_val, proc_unit), exp_proc_mb, rtol = 0.02, atol = 0.1
+    )
+
+
+def test_estimate_ts_data_size_gb_raw_mb_processed(capsys):
+    """
+    Check that each size gets its own unit when raw is GB and processed is MB.
+    """
+    args = dict(
+        dec_stage = 0, total_time = 10, nmodules = 4, max_ntones = 1024,
+        ntones = 1
+    )
+    util.estimate_ts_data_size(**args)
+
+    out = capsys.readouterr().out.strip().splitlines()
+    _, raw_val, raw_unit = _parse_size_line(out[0])
+    _, proc_val, proc_unit = _parse_size_line(out[1])
+
+    assert raw_unit == 'GB'
+    assert proc_unit == 'MB'
+    exp_raw_mb, exp_proc_mb = _expected_sizes_mb(**args)
+    assert np.isclose(
+        _to_mb(raw_val, raw_unit), exp_raw_mb, rtol = 0.02, atol = 0.1
+    )
+    assert np.isclose(
+        _to_mb(proc_val, proc_unit), exp_proc_mb, rtol = 0.2, atol = 0.5
     )
 
 
@@ -459,6 +512,8 @@ class DummyFirmwareRelease:
         self.version = version
 
 
+from .conftest import default_module_cfg
+
 class DummyCRS:
     pass
 
@@ -480,6 +535,7 @@ def make_dummy_crs(**overrides):
     crs.serial_number = 27
     crs.rfmux_version = "1.3.2"
     crs.citkid_version = "1.0.0.dev0"
+    crs.module_cfg = {1: default_module_cfg()}
 
     for key, value in overrides.items():
         setattr(crs, key, value)
@@ -490,10 +546,14 @@ def test_write_system_cfg_to_zarr_writes_expected_arrays(tmp_path):
     crs = make_dummy_crs()
 
     with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", category = Warning, message = ".*Zarr V3 specification.*")
+        warnings.filterwarnings(
+            "ignore", category = Warning,
+            message = ".*Zarr V3 specification.*"
+        )
         util.write_system_cfg_to_zarr(crs, grp)
 
-    # Check that all config is stored as attributes (ch_map and sample_freq are in write_acq_cfg_to_zarr now)
+    # Check that all config is stored as attributes (ch_map and sample_freq
+    # are in write_acq_cfg_to_zarr now)
     expected_attrs = {
         "nco_module1",
         "firmware_version",
@@ -517,6 +577,14 @@ def test_write_system_cfg_to_zarr_writes_expected_arrays(tmp_path):
     assert grp.attrs["rfmux_version"] == "1.3.2"
     assert grp.attrs["citkid_version"] == "1.0.0.dev0"
 
+    # Per-module settings
+    assert grp.attrs["full_scale_dbm_module1"] == 7.0
+    assert grp.attrs["adc_attenuation_db_module1"] == 0.0
+    assert grp.attrs["nyquist_zone_module1"] == 1
+    assert grp.attrs["cable_length_m_module1"] == 0.0
+    assert grp.attrs["adc_calibration_mode_module1"] == "AUTO"
+    assert grp.attrs["adc_autocal_module1"] is True
+
 
 def test_write_system_cfg_to_zarr_invalid_crs_type(tmp_path):
     grp = zarr.open_group(tmp_path / "config.zarr", mode = "w")
@@ -527,7 +595,9 @@ def test_write_system_cfg_to_zarr_invalid_crs_type(tmp_path):
     not_crs = NotCRS()
     not_crs.CRS = DummyCRS
 
-    with pytest.raises(TypeError, match = "crs must be an instance of CRS class"):
+    with pytest.raises(
+        TypeError, match = "crs must be an instance of CRS class"
+    ):
         util.write_system_cfg_to_zarr(not_crs, grp)
 
 
@@ -547,13 +617,16 @@ def test_write_system_cfg_to_zarr_invalid_grp_type():
     "serial_number",
     "rfmux_version",
     "citkid_version",
+    "module_cfg",
 ])
 def test_write_system_cfg_to_zarr_missing_crs_attribute(tmp_path, missing_name):
     grp = zarr.open_group(tmp_path / "config.zarr", mode = "w")
     crs = make_dummy_crs()
     delattr(crs, missing_name)
 
-    with pytest.raises(ValueError, match = f"crs is missing attribute '{missing_name}'"):
+    with pytest.raises(
+        ValueError, match = f"crs is missing attribute '{missing_name}'"
+    ):
         util.write_system_cfg_to_zarr(crs, grp)
 
 
@@ -567,6 +640,7 @@ def test_write_system_cfg_to_zarr_missing_crs_attribute(tmp_path, missing_name):
     "serial_number",
     "rfmux_version",
     "citkid_version",
+    "adc_attenuation_db_module1",
 ])
 def test_write_system_cfg_to_zarr_conflicting_dataset(tmp_path, conflict_name):
     grp = zarr.open_group(tmp_path / "config.zarr", mode = "w")
@@ -587,7 +661,10 @@ def test_write_system_cfg_to_zarr_conflicting_dataset(tmp_path, conflict_name):
     
     crs = make_dummy_crs()
 
-    with pytest.raises(ValueError, match = error_msg.replace('[', r'\[').replace(']', r'\]')):
+    with pytest.raises(
+        ValueError,
+        match = error_msg.replace('[', r'\[').replace(']', r'\]')
+    ):
         util.write_system_cfg_to_zarr(crs, grp)
 
 
@@ -595,7 +672,9 @@ def test_write_system_cfg_to_zarr_invalid_firmware_version(tmp_path):
     grp = zarr.open_group(tmp_path / "config.zarr", mode = "w")
     crs = make_dummy_crs(firmware_release = DummyFirmwareRelease(version = 123))
 
-    with pytest.raises(ValueError, match = "crs.firmware_release.version must be a string"):
+    with pytest.raises(
+        ValueError, match = "crs.firmware_release.version must be a string"
+    ):
         util.write_system_cfg_to_zarr(crs, grp)
 
 
@@ -606,7 +685,9 @@ def test_write_acq_cfg_to_zarr_writes_expected_arrays(tmp_path):
     util.write_acq_cfg_to_zarr(crs, grp)
 
     # Check decimation parameters as attributes
-    expected_attrs = {"dec_module_idxs", "dec_short", "dec_stage", "sample_freq"}
+    expected_attrs = {
+        "dec_module_idxs", "dec_short", "dec_stage", "sample_freq"
+    }
     assert expected_attrs.issubset(set(grp.attrs.keys()))
     assert grp.attrs["dec_module_idxs"] == [1]
     assert grp.attrs["dec_short"] is False
@@ -616,7 +697,9 @@ def test_write_acq_cfg_to_zarr_writes_expected_arrays(tmp_path):
     # Check ch_map is stored as array
     expected_arrays = {"chs_module1"}
     assert expected_arrays.issubset(set(grp.keys()))
-    np.testing.assert_array_equal(grp["chs_module1"][:], np.array([0, 1], dtype = np.int32))
+    np.testing.assert_array_equal(
+        grp["chs_module1"][:], np.array([0, 1], dtype = np.int32)
+    )
 
 
 @pytest.mark.parametrize("missing_name", [
@@ -631,7 +714,9 @@ def test_write_acq_cfg_to_zarr_missing_crs_attribute(tmp_path, missing_name):
     crs = make_dummy_crs()
     delattr(crs, missing_name)
 
-    with pytest.raises(ValueError, match = f"crs is missing attribute '{missing_name}'"):
+    with pytest.raises(
+        ValueError, match = f"crs is missing attribute '{missing_name}'"
+    ):
         util.write_acq_cfg_to_zarr(crs, grp)
 
 
@@ -654,7 +739,10 @@ def test_write_acq_cfg_to_zarr_conflicting_dataset(tmp_path, conflict_name):
         error_msg = f"Zarr group already contains attribute '{conflict_name}'"
     crs = make_dummy_crs()
 
-    with pytest.raises(ValueError, match = error_msg.replace('[', r'\[').replace(']', r'\]')):
+    with pytest.raises(
+        ValueError,
+        match = error_msg.replace('[', r'\[').replace(']', r'\]')
+    ):
         util.write_acq_cfg_to_zarr(crs, grp)
 
 
@@ -664,3 +752,48 @@ def test_write_acq_cfg_to_zarr_invalid_ch_map(tmp_path):
 
     with pytest.raises((TypeError, ValueError)):
         util.write_acq_cfg_to_zarr(crs, grp)
+
+
+def test_write_acq_cfg_to_zarr_unknown_short_and_modules(tmp_path):
+    """Test None dec_short and dec_module_idxs (no global control)."""
+    grp = zarr.open_group(tmp_path / "config.zarr", mode = "w")
+    crs = make_dummy_crs(dec_short = None, dec_module_idxs = None)
+
+    util.write_acq_cfg_to_zarr(crs, grp)
+
+    assert grp.attrs["dec_short"] is None
+    assert grp.attrs["dec_module_idxs"] is None
+    assert grp.attrs["dec_stage"] == 6
+
+################################################################################
+################################## NCO state ###################################
+################################################################################
+def test_nco_state_file(tmp_path):
+    """
+    The NCO state file keeps each module's setting; saving some modules
+    keeps the others; recovery matches the board's frequencies.
+    """
+    assert util.nco_state_path(7, None) is None
+    path = util.nco_state_path(7, tmp_path / 'state')
+    assert path == str(tmp_path / 'state' / 'nco_state_crs0007.json')
+    assert util.load_nco_state(path) == {}
+    assert util.load_nco_state(None) == {}
+    util.save_nco_state(None, {}, {}, [])
+    util.save_nco_state(path, {1: 1e9, 2: 2e9}, {1: 'a', 2: 'b'}, [1, 2])
+    state = util.load_nco_state(path)
+    assert {m: (v['freq'], v['id']) for m, v in state.items()} == \
+        {1: (1e9, 'a'), 2: (2e9, 'b')}
+    assert all('set' in v for v in state.values())
+    util.save_nco_state(path, {1: 1.5e9, 2: 2e9}, {1: 'c', 2: 'b'}, [1])
+    state = util.load_nco_state(path)
+    assert (state[1]['freq'], state[1]['id'], state[2]['id']) == \
+        (1.5e9, 'c', 'b')
+    # Recovery: the board's frequency within 1 Hz of the saved one
+    found = util.recover_nco_ids(state, {1: 1.5e9 + 0.4, 2: 2e9 + 5.,
+                                         3: 3e9})
+    assert found == {1: (1.5e9 + 0.4, 'c')}
+    assert util.recover_nco_ids(state, {1: np.nan, 2: None}) == {}
+    # A broken file reads as empty
+    with open(path, 'w') as fh:
+        fh.write('{not json')
+    assert util.load_nco_state(path) == {}

@@ -8,8 +8,6 @@ import pytest
 from unittest.mock import AsyncMock, patch
 import numpy as np
 
-from citkid.crs.instrument import CRS
-
 
 @pytest.fixture
 def mock_crs_for_set_decimation(base_crs):
@@ -31,12 +29,12 @@ def mock_crs_for_set_decimation(base_crs):
 
 @pytest.mark.asyncio
 async def test_set_decimation_explicit_parameters(
-    mock_crs_for_set_decimation,
-    capsys
+    mock_crs_for_set_decimation, capsys
 ):
     """Test set_decimation with all parameters explicitly provided."""
     crs = mock_crs_for_set_decimation
     crs.fres_map = {1: [1e9, 2e9], 2: [3e9]}
+    crs.suppress_dec_printout = False
     
     await crs.set_decimation(
         dec_stage = 6,
@@ -64,9 +62,7 @@ async def test_set_decimation_explicit_parameters(
 
 
 @pytest.mark.asyncio
-async def test_set_decimation_auto_short_small(
-    mock_crs_for_set_decimation
-):
+async def test_set_decimation_auto_short_small(mock_crs_for_set_decimation):
     """Test short is auto-set to True when max tones <= 128."""
     crs = mock_crs_for_set_decimation
     # 100 tones per module (< 128)
@@ -82,9 +78,7 @@ async def test_set_decimation_auto_short_small(
 
 
 @pytest.mark.asyncio
-async def test_set_decimation_auto_short_large(
-    mock_crs_for_set_decimation
-):
+async def test_set_decimation_auto_short_large(mock_crs_for_set_decimation):
     """Test short is auto-set to False when max tones > 128."""
     crs = mock_crs_for_set_decimation
     # 200 tones in one module (> 128)
@@ -176,7 +170,8 @@ async def test_set_decimation_sleep_on_change(mock_crs_for_set_decimation):
     crs.dec_short = True
     crs.dec_module_idxs = [1]
     
-    with patch('citkid.crs.instrument.time.sleep') as mock_sleep:
+    with patch('citkid.crs.instrument.asyncio.sleep',
+               new_callable = AsyncMock) as mock_sleep:
         # Change dec_stage
         await crs.set_decimation(dec_stage = 6, short = True,
                                 module_idxs = [1], verbose = False)
@@ -198,7 +193,8 @@ async def test_set_decimation_no_sleep_when_unchanged(
     crs.dec_short = True
     crs.dec_module_idxs = [1]
     
-    with patch('citkid.crs.instrument.time.sleep') as mock_sleep:
+    with patch('citkid.crs.instrument.asyncio.sleep',
+               new_callable = AsyncMock) as mock_sleep:
         # Call with same values
         await crs.set_decimation(dec_stage = 6, short = True,
                                 module_idxs = [1], verbose = False)
@@ -209,8 +205,7 @@ async def test_set_decimation_no_sleep_when_unchanged(
 
 @pytest.mark.asyncio
 async def test_set_decimation_verbose_false_no_print(
-    mock_crs_for_set_decimation,
-    capsys
+    mock_crs_for_set_decimation, capsys
 ):
     """Test that verbose = False suppresses output."""
     crs = mock_crs_for_set_decimation
@@ -222,6 +217,53 @@ async def test_set_decimation_verbose_false_no_print(
     # Verify no output
     captured = capsys.readouterr()
     assert 'Set decimation' not in captured.out
+
+
+def test_suppress_dec_printout_default_before_configure(base_crs):
+    """Test suppress_dec_printout defaults to True on initialization."""
+    assert base_crs.suppress_dec_printout is True
+
+
+@pytest.mark.asyncio
+async def test_set_decimation_before_configure_no_error(
+    mock_crs_for_set_decimation, capsys
+):
+    """Test set_decimation works and is silent before configure_system."""
+    crs = mock_crs_for_set_decimation
+    crs.fres_map = {1: [1e9]}
+
+    await crs.set_decimation(dec_stage = 6, short = True,
+                             module_idxs = [1], verbose = True)
+
+    assert crs.dec_stage == 6
+    captured = capsys.readouterr()
+    assert 'Decimation set' not in captured.out
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suppress,verbose,printed", [
+    (True, True, False),
+    (True, False, False),
+    (False, True, True),
+    (False, False, False),
+])
+async def test_set_decimation_suppress_dec_printout(
+    mock_crs_for_set_decimation, capsys, suppress, verbose, printed
+):
+    """Test suppress_dec_printout and verbose together control output."""
+    crs = mock_crs_for_set_decimation
+    crs.fres_map = {1: [1e9]}
+    crs.suppress_dec_printout = suppress
+
+    await crs.set_decimation(dec_stage = 5, short = True,
+                             module_idxs = [1], verbose = verbose)
+
+    # Decimation is set regardless of the printout
+    crs.d.set_decimation.assert_called_once_with(5, short = True,
+                                                 module = [1])
+    assert crs.dec_stage == 5
+    captured = capsys.readouterr()
+    assert ('Decimation set' in captured.out) == printed
 
 
 @pytest.mark.asyncio
@@ -241,9 +283,7 @@ async def test_set_decimation_all_stages(mock_crs_for_set_decimation):
 ################################################################################
 
 @pytest.mark.asyncio
-async def test_set_decimation_dec_stage_not_int(
-    mock_crs_for_set_decimation
-):
+async def test_set_decimation_dec_stage_not_int(mock_crs_for_set_decimation):
     """Test that non-int dec_stage raises ValueError."""
     crs = mock_crs_for_set_decimation
     
@@ -255,9 +295,7 @@ async def test_set_decimation_dec_stage_not_int(
 
 
 @pytest.mark.asyncio
-async def test_set_decimation_dec_stage_negative(
-    mock_crs_for_set_decimation
-):
+async def test_set_decimation_dec_stage_negative(mock_crs_for_set_decimation):
     """Test that negative dec_stage raises ValueError."""
     crs = mock_crs_for_set_decimation
     
@@ -266,9 +304,7 @@ async def test_set_decimation_dec_stage_negative(
 
 
 @pytest.mark.asyncio
-async def test_set_decimation_dec_stage_too_large(
-    mock_crs_for_set_decimation
-):
+async def test_set_decimation_dec_stage_too_large(mock_crs_for_set_decimation):
     """Test that dec_stage > 6 raises ValueError."""
     crs = mock_crs_for_set_decimation
     
@@ -300,9 +336,7 @@ async def test_set_decimation_short_string(mock_crs_for_set_decimation):
 
 
 @pytest.mark.asyncio
-async def test_set_decimation_module_idxs_not_list(
-    mock_crs_for_set_decimation
-):
+async def test_set_decimation_module_idxs_not_list(mock_crs_for_set_decimation):
     """Test that non-list module_idxs raises TypeError."""
     crs = mock_crs_for_set_decimation
     
@@ -339,3 +373,31 @@ async def test_set_decimation_module_idxs_numpy_array_valid(
         module_idxs = np.array([1, 2, 3]),
         verbose = False
     )
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dec_stage, module_idxs, short", [
+    (0, [1, 2], True), (1, [1, 2, 3, 4], True), (3, [1, 2, 3], False)])
+async def test_set_decimation_rejects_frame_rate(
+    mock_crs_for_set_decimation, dec_stage, module_idxs, short
+):
+    """Test frame rates above util.MAX_FRAME_RATE raise before the board is
+    changed."""
+    crs = mock_crs_for_set_decimation
+    with pytest.raises(ValueError, match = 'MAX_FRAME_RATE'):
+        await crs.set_decimation(dec_stage, short = short,
+                                 module_idxs = module_idxs, verbose = False)
+    crs.d.set_decimation.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dec_stage, module_idxs, short", [
+    (0, [1], True), (1, [1, 2, 3], True), (4, [1, 2, 3, 4], False),
+    (6, [1, 2, 3, 4], False)])
+async def test_set_decimation_allows_verified_frame_rates(
+    mock_crs_for_set_decimation, dec_stage, module_idxs, short
+):
+    """Test the verified frame rates are allowed."""
+    crs = mock_crs_for_set_decimation
+    await crs.set_decimation(dec_stage, short = short,
+                             module_idxs = module_idxs, verbose = False)
+    crs.d.set_decimation.assert_called_once()

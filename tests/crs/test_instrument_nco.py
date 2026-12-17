@@ -5,10 +5,8 @@ Tests set_nco, _set_nco macro, disable_modules, and _clear_channels methods.
 """
 
 import pytest
-from unittest.mock import MagicMock, AsyncMock, patch, Mock
+from unittest.mock import MagicMock, AsyncMock, patch
 import numpy as np
-
-from citkid.crs.instrument import CRS
 
 
 @pytest.fixture
@@ -346,8 +344,7 @@ def mock_crs_for_set_nco_macro():
 
 
 @pytest.mark.asyncio
-async def test_set_nco_macro_basic_functionality(
-        mock_crs_for_set_nco_macro):
+async def test_set_nco_macro_basic_functionality(mock_crs_for_set_nco_macro):
     """Test _set_nco macro basic functionality."""
     from citkid.crs.instrument import _set_nco
     
@@ -367,7 +364,8 @@ async def test_set_nco_macro_basic_functionality(
 
 @pytest.mark.asyncio
 async def test_set_nco_macro_updates_dict_with_measured_value(
-        mock_crs_for_set_nco_macro):
+    mock_crs_for_set_nco_macro
+):
     """Test _set_nco updates nco_freqs with measured value."""
     from citkid.crs.instrument import _set_nco
     
@@ -385,7 +383,8 @@ async def test_set_nco_macro_updates_dict_with_measured_value(
 
 @pytest.mark.asyncio
 async def test_set_nco_macro_accepts_within_tolerance(
-        mock_crs_for_set_nco_macro):
+    mock_crs_for_set_nco_macro
+):
     """Test _set_nco accepts measured values within 1 Hz tolerance."""
     from citkid.crs.instrument import _set_nco
     
@@ -410,7 +409,8 @@ async def test_set_nco_macro_accepts_within_tolerance(
 
 @pytest.mark.asyncio
 async def test_set_nco_macro_raises_error_outside_tolerance(
-        mock_crs_for_set_nco_macro):
+    mock_crs_for_set_nco_macro
+):
     """Test _set_nco raises error if measured value outside 1 Hz."""
     from citkid.crs.instrument import _set_nco
     
@@ -425,7 +425,8 @@ async def test_set_nco_macro_raises_error_outside_tolerance(
 
 @pytest.mark.asyncio
 async def test_set_nco_macro_error_message_contains_values(
-        mock_crs_for_set_nco_macro):
+    mock_crs_for_set_nco_macro
+):
     """Test _set_nco error message contains requested and measured values."""
     from citkid.crs.instrument import _set_nco
     
@@ -446,7 +447,8 @@ async def test_set_nco_macro_error_message_contains_values(
 
 @pytest.mark.asyncio
 async def test_set_nco_macro_works_with_different_module_indices(
-        mock_crs_for_set_nco_macro):
+    mock_crs_for_set_nco_macro
+):
     """Test _set_nco works with different module indices."""
     from citkid.crs.instrument import _set_nco
     
@@ -490,7 +492,7 @@ def test_set_nco_macro_registered_to_readout_module():
 def mock_crs_for_disable_modules(base_crs):
     """Extend base_crs for disable_modules tests."""
     crs = base_crs
-    crs.nco_freqs = {0: 3.5e9, 1: 4.0e9, 2: 4.5e9, 5: 5.0e9}
+    crs.nco_freqs = {3: 3.5e9, 1: 4.0e9, 2: 4.5e9, 5: 5.0e9}
     
     # Mock _clear_channels
     crs._clear_channels = AsyncMock()
@@ -500,7 +502,8 @@ def mock_crs_for_disable_modules(base_crs):
 
 @pytest.mark.asyncio
 async def test_disable_modules_basic_functionality(
-        mock_crs_for_disable_modules):
+    mock_crs_for_disable_modules
+):
     """Test disable_modules clears channels and removes from nco_freqs."""
     crs = mock_crs_for_disable_modules
     
@@ -512,56 +515,53 @@ async def test_disable_modules_basic_functionality(
     
     # Check module 1 was removed from nco_freqs
     assert 1 not in crs.nco_freqs
-    assert 0 in crs.nco_freqs
+    assert 3 in crs.nco_freqs
     assert 2 in crs.nco_freqs
 
 
 @pytest.mark.asyncio
-async def test_disable_modules_multiple_modules(
-        mock_crs_for_disable_modules):
+async def test_disable_modules_multiple_modules(mock_crs_for_disable_modules):
     """Test disable_modules with multiple modules."""
     crs = mock_crs_for_disable_modules
     
-    # Disable modules 0 and 2
-    await crs.disable_modules([0, 2])
+    # Disable modules 3 and 2
+    await crs.disable_modules([3, 2])
     
     # Check _clear_channels was called with correct list
-    crs._clear_channels.assert_called_once_with([0, 2])
+    crs._clear_channels.assert_called_once_with([3, 2])
     
     # Check both modules were removed from nco_freqs
-    assert 0 not in crs.nco_freqs
+    assert 3 not in crs.nco_freqs
     assert 2 not in crs.nco_freqs
     assert 1 in crs.nco_freqs
     assert 5 in crs.nco_freqs
 
 
 @pytest.mark.asyncio
-async def test_disable_modules_all_modules(
-        mock_crs_for_disable_modules):
+async def test_disable_modules_all_modules(mock_crs_for_disable_modules):
     """Test disable_modules with all modules."""
     crs = mock_crs_for_disable_modules
     
     # Disable all modules
-    await crs.disable_modules([0, 1, 2, 5])
+    await crs.disable_modules([3, 1, 2, 5])
     
     # Check _clear_channels was called
-    crs._clear_channels.assert_called_once_with([0, 1, 2, 5])
+    crs._clear_channels.assert_called_once_with([3, 1, 2, 5])
     
     # Check all modules were removed
     assert len(crs.nco_freqs) == 0
 
 
 @pytest.mark.asyncio
-async def test_disable_modules_nonexistent_module(
-        mock_crs_for_disable_modules):
-    """Test disable_modules with module not in nco_freqs."""
+async def test_disable_modules_nonexistent_module(mock_crs_for_disable_modules):
+    """Test disable_modules with a module that has no NCO set."""
     crs = mock_crs_for_disable_modules
     
     # Disable module that doesn't exist in nco_freqs
-    await crs.disable_modules([10])
+    await crs.disable_modules([4])
     
     # Should still call _clear_channels
-    crs._clear_channels.assert_called_once_with([10])
+    crs._clear_channels.assert_called_once_with([4])
     
     # nco_freqs should be unchanged
     assert len(crs.nco_freqs) == 4
@@ -569,15 +569,16 @@ async def test_disable_modules_nonexistent_module(
 
 @pytest.mark.asyncio
 async def test_disable_modules_mixed_existing_nonexisting(
-        mock_crs_for_disable_modules):
+    mock_crs_for_disable_modules
+):
     """Test disable_modules with mix of existing and non-existing."""
     crs = mock_crs_for_disable_modules
     
-    # Disable mix of existing and non-existing modules
-    await crs.disable_modules([1, 10, 15])
+    # Disable mix of modules with and without NCOs
+    await crs.disable_modules([1, 4, 6])
     
     # Check _clear_channels was called with full list
-    crs._clear_channels.assert_called_once_with([1, 10, 15])
+    crs._clear_channels.assert_called_once_with([1, 4, 6])
     
     # Only module 1 should be removed
     assert 1 not in crs.nco_freqs
@@ -601,7 +602,8 @@ async def test_disable_modules_empty_list(mock_crs_for_disable_modules):
 
 @pytest.mark.asyncio
 async def test_disable_modules_validates_input_type(
-        mock_crs_for_disable_modules):
+    mock_crs_for_disable_modules
+):
     """Test disable_modules validates input is list of integers."""
     crs = mock_crs_for_disable_modules
     
@@ -611,8 +613,7 @@ async def test_disable_modules_validates_input_type(
 
 
 @pytest.mark.asyncio
-async def test_disable_modules_validates_floats(
-        mock_crs_for_disable_modules):
+async def test_disable_modules_validates_floats(mock_crs_for_disable_modules):
     """Test disable_modules rejects floats."""
     crs = mock_crs_for_disable_modules
     
@@ -622,7 +623,8 @@ async def test_disable_modules_validates_floats(
 
 @pytest.mark.asyncio
 async def test_disable_modules_accepts_numpy_integers(
-        mock_crs_for_disable_modules):
+    mock_crs_for_disable_modules
+):
     """Test disable_modules accepts numpy integers."""
     crs = mock_crs_for_disable_modules
     
@@ -636,7 +638,8 @@ async def test_disable_modules_accepts_numpy_integers(
 
 @pytest.mark.asyncio
 async def test_disable_modules_does_not_modify_input_list(
-        mock_crs_for_disable_modules):
+    mock_crs_for_disable_modules
+):
     """Test disable_modules doesn't modify the input list."""
     crs = mock_crs_for_disable_modules
     
@@ -647,3 +650,78 @@ async def test_disable_modules_does_not_modify_input_list(
     
     # Input list should be unchanged
     assert original_list == original_copy
+
+@pytest.mark.asyncio
+async def test_disable_modules_invalid_module_raises(
+    mock_crs_for_disable_modules
+):
+    """Test disable_modules raises for modules outside of [1, 8]."""
+    crs = mock_crs_for_disable_modules
+
+    with pytest.raises(ValueError, match = 'not owned by this session'):
+        await crs.disable_modules([1, 10])
+    crs._clear_channels.assert_not_called()
+    assert len(crs.nco_freqs) == 4
+
+
+@pytest.mark.asyncio
+async def test_disable_modules_not_owned_raises(mock_crs_for_disable_modules):
+    """Test disable_modules raises for modules owned by another session."""
+    crs = mock_crs_for_disable_modules
+    crs.module_idxs = [1, 2]
+
+    with pytest.raises(ValueError, match = r'Modules \[5\] are not owned'):
+        await crs.disable_modules([1, 5])
+    crs._clear_channels.assert_not_called()
+    assert len(crs.nco_freqs) == 4
+
+
+@pytest.mark.asyncio
+async def test_set_nco_saves_state_and_attach_recovers_it(
+    mock_crs_for_set_nco, tmp_path, monkeypatch
+):
+    """
+    set_nco records each setting in the board's NCO state file, and
+    recover_nco_state (attach) takes the settings over when the board
+    still has the frequencies, module by module.
+    """
+    from citkid.crs import util
+    from citkid.crs.instrument import CRS
+    crs = mock_crs_for_set_nco
+    monkeypatch.setattr(CRS, 'nco_state_dir', str(tmp_path))
+    mock_modules = MagicMock()
+    mock_modules._set_nco = AsyncMock()
+    with patch.object(crs, '_clear_channels', new_callable = AsyncMock), \
+         patch('citkid.crs.instrument.util.get_modules',
+               return_value = mock_modules):
+        await crs.set_nco({1: 1e9, 2: 2e9}, verbose = False)
+    ids = dict(crs.nco_ids)
+    state = util.load_nco_state(util.nco_state_path(1, tmp_path))
+    assert {m: (v['freq'], v['id']) for m, v in state.items()} == \
+        {1: (1e9, ids[1]), 2: (2e9, ids[2])}
+    # A new session: the board still has module 1's NCO, module 2's was
+    # changed by something else
+    fresh = CRS(serial_number = 1, interface = 'eth0')
+    fresh.d = crs.d
+    fresh.analog_bank_high = False
+    fresh.d.get_nco_frequency = AsyncMock(
+        side_effect = lambda module: {1: 1e9 + 0.2, 2: 2.1e9}[module])
+    assert await fresh.recover_nco_state() == [1]
+    assert fresh.nco_freqs == {1: 1e9 + 0.2} and fresh.nco_ids == \
+        {1: ids[1]}
+    # Nothing to recover without a file; a board that can't be read is
+    # warned about
+    monkeypatch.setattr(CRS, 'nco_state_dir', str(tmp_path / 'none'))
+    assert await fresh.recover_nco_state() == []
+    monkeypatch.setattr(CRS, 'nco_state_dir', str(tmp_path))
+    fresh.d.get_nco_frequency = AsyncMock(side_effect = RuntimeError('x'))
+    with pytest.warns(UserWarning, match = 'could not read'):
+        assert await fresh.recover_nco_state() == []
+    # Forgetting a module's NCO forgets its id too
+    crs._forget_modules([1], forget_ncos = True)
+    assert 1 not in crs.nco_ids and 2 in crs.nco_ids
+    # A state file that can't be written only warns
+    monkeypatch.setattr(CRS, 'nco_state_dir', str(tmp_path / 'f.json'))
+    (tmp_path / 'f.json').write_text('')
+    with pytest.warns(UserWarning, match = 'could not save'):
+        crs._save_nco_state([2])

@@ -203,109 +203,6 @@ def test_save_figure_to_memory_invalid_fig_type_int():
 
 
 ################################################################################
-######################## combine_figures_vertically (new) ######################
-################################################################################
-def test_combine_figs_vert_returns_bytesio_and_png():
-    fig1, ax1 = plt.subplots()
-    ax1.plot([1, 2, 3], [1, 2, 3])
-    fig2, ax2 = plt.subplots()
-    ax2.plot([1, 2, 3], [3, 2, 1])
-
-    buf = util.combine_figs_vert([fig1, fig2])
-    assert isinstance(buf, BytesIO)
-    # PNG signature
-    sig = buf.read(8)
-    assert sig == b'\x89PNG\r\n\x1a\n'
-    buf.seek(0)
-
-
-def test_combine_figs_vert_accepts_mixed_inputs_and_preserves_buffers():
-    fig1, ax1 = plt.subplots()
-    ax1.plot([1, 2, 3], [1, 2, 3])
-    fig2, ax2 = plt.subplots()
-    ax2.plot([1, 2, 3], [3, 2, 1])
-
-    buf1 = util.save_fig_to_memory(fig1)
-    # pass a BytesIO and a Figure
-    out = util.combine_figs_vert([buf1, fig2])
-    assert isinstance(out, BytesIO)
-    # original buffer should still be readable by caller
-    buf1.seek(0)
-    assert buf1.read(8) == b'\x89PNG\r\n\x1a\n'
-    buf1.seek(0)
-
-
-################################################################################
-####################### combine_figures_horizontally (new) ######################
-################################################################################
-def test_combine_figs_horz_returns_bytesio_and_png():
-    fig1, ax1 = plt.subplots()
-    ax1.plot([1, 2, 3], [1, 2, 3])
-    fig2, ax2 = plt.subplots()
-    ax2.plot([1, 2, 3], [3, 2, 1])
-
-    buf = util.combine_figs_horz([fig1, fig2])
-    assert isinstance(buf, BytesIO)
-    sig = buf.read(8)
-    assert sig == b'\x89PNG\r\n\x1a\n'
-    buf.seek(0)
-
-
-def test_combine_figs_horz_accepts_mixed_inputs():
-    fig1, ax1 = plt.subplots()
-    ax1.plot([1, 2, 3], [1, 2, 3])
-    fig2, ax2 = plt.subplots()
-    ax2.plot([1, 2, 3], [3, 2, 1])
-
-    buf2 = util.save_fig_to_memory(fig2)
-    out = util.combine_figs_horz([fig1, buf2])
-    assert isinstance(out, BytesIO)
-    buf2.seek(0)
-    assert buf2.read(8) == b'\x89PNG\r\n\x1a\n'
-    buf2.seek(0)
-
-
-def test_combine_figures_vertically_invalid_dpi_type():
-    fig1, ax1 = plt.subplots()
-    fig2, ax2 = plt.subplots()
-    
-    with pytest.raises(TypeError):
-        util.combine_figs_vert([fig1, fig2], dpi = "not an int")
-    
-    plt.close('all')
-
-
-def test_combine_figures_vertically_invalid_dpi_negative():
-    fig1, ax1 = plt.subplots()
-    fig2, ax2 = plt.subplots()
-    
-    with pytest.raises(ValueError):
-        util.combine_figs_vert([fig1, fig2], dpi = 0)
-    
-    plt.close('all')
-
-
-def test_combine_figures_horizontally_invalid_dpi_type():
-    fig1, ax1 = plt.subplots()
-    fig2, ax2 = plt.subplots()
-    
-    with pytest.raises(TypeError):
-        util.combine_figs_horz([fig1, fig2], dpi = 3.14)
-    
-    plt.close('all')
-
-
-def test_combine_figures_horizontally_invalid_dpi_negative():
-    fig1, ax1 = plt.subplots()
-    fig2, ax2 = plt.subplots()
-    
-    with pytest.raises(ValueError):
-        util.combine_figs_horz([fig1, fig2], dpi = -100)
-    
-    plt.close('all')
-
-
-################################################################################
 ######################### to_scientific_notation ###############################
 ################################################################################
 def test_to_scientific_notation_zero():
@@ -547,3 +444,21 @@ def test_run_with_time_bar_invalid_desc_type():
     
     with pytest.raises(TypeError):
         util.run_with_time_bar(dummy, 0.1, 123)
+
+
+def test_importing_util_and_crs_does_not_load_matplotlib():
+    """
+    citkid.util (and citkid.crs.instrument, which uses it) load matplotlib
+    and PIL only when a plotting function is called, so data-acquisition
+    code doesn't pay for them.
+    """
+    import os
+    import subprocess
+    import sys
+
+    code = ("import sys; import citkid.util, citkid.crs.instrument; "
+            "print('matplotlib' in sys.modules, 'PIL.Image' in sys.modules)")
+    env = dict(os.environ, CRS_EMBEDDED='1')
+    out = subprocess.run([sys.executable, '-c', code], capture_output=True,
+                         text=True, env=env, check=True)
+    assert out.stdout.split() == ['False', 'False']

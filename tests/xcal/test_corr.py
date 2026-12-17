@@ -10,71 +10,103 @@ from citkid.xcal import corr
 # return arrays of the correct shape. 
 x = np.random.randn(5, 100)
 y = np.random.randn(1000, 100)
-m = "x,N_comp,N_iter,dt,lowpass_params,highpass_params,verbose"
+m = "x,N_comp,N_iter,dt,lowpass_params,highpass_params"
 @pytest.mark.parametrize(m, [
     # basic test
-    (x, 2, 3, 0.1, (1.0, 4), (0.5, 2), False),
+    (x, 2, 3, 0.1, (1.0, 4), (0.5, 2)),
     # N_comp = 0
-    (x, 0, 3, 0.1, (1.0, 4), (0.5, 2), False),
+    (x, 0, 3, 0.1, (1.0, 4), (0.5, 2)),
     # N_iter = 1
-    (x, 2, 1, 0.1, (1.0, 4), (0.5, 2), False),
-    # verbose = True
-    (x, 2, 3, 0.1, (1.0, 4), (0.5, 2), True),
+    (x, 2, 1, 0.1, (1.0, 4), (0.5, 2)),
     # different x format
-    (y, 2, 3, 0.1, (0.1, 4), (0.5, 4), False),
+    (y, 2, 3, 0.1, (0.1, 4), (0.5, 4)),
     # N_comp = N
-    (x, x.shape[0], 2, 0.1, (1.0, 4), (0.5, 2), False)
+    (x, x.shape[0], 2, 0.1, (1.0, 4), (0.5, 2))
 ])
-def test_calc_cm(x, N_comp, N_iter, dt, lowpass_params,  highpass_params, 
-                 verbose):
-    a, A, sig_iter, a_full = corr.calc_cm(x, N_comp, N_iter, dt, lowpass_params, 
-                                          highpass_params, verbose)
+def test_calc_cm(
+    x, N_comp, N_iter, dt, lowpass_params, highpass_params
+):
+    a, A, sig_iter, a_full = corr.calc_cm(
+        x, N_comp, N_iter, dt, lowpass_params, highpass_params
+    )
     # check shapes
     assert a.shape == (x.shape[0], N_comp)
     assert A.shape == (N_comp, x.shape[1])
     assert sig_iter.shape == (N_iter, x.shape[0], N_comp)
     assert a_full.shape == (x.shape[0], x.shape[0])
 
+
+def test_calc_cm_sig_iter_is_sigma_of_highpassed_residual():
+    """
+    Check that ``sig_iter`` stores sigma (RMS), not sigma squared: for a
+    single iteration it equals ``calc_sig`` of the highpassed residual.
+    """
+    rng = np.random.default_rng(1)
+    x = 3.0 * rng.normal(size = (4, 2000))
+    dt, lp, hp = 0.01, (1.0, 4), (0.5, 2)
+    a, A0, sig_iter, _ = corr.calc_cm(x, 1, 1, dt, lp, hp)
+
+    xc = x - x.mean(axis = 1)[:, np.newaxis]
+    A = corr.lowpass_filter(A0, dt, *lp)
+    sig = corr.calc_sig(corr.highpass_filter(xc - a @ A, dt, *hp))
+    np.testing.assert_allclose(sig_iter[0], np.repeat(sig, 1, axis = 1))
+    assert 1.0 < np.median(sig_iter) < 4.0  # sigma ~ 3, not 9
+
+def test_calc_cm_without_highpass():
+    """
+    Check that highpass_params = None runs (as documented) and skips the
+    highpass: with a single iteration, sig_iter is the RMS of the
+    unfiltered residual.
+    """
+    rng = np.random.default_rng(3)
+    xs = rng.normal(size = (4, 1000))
+    dt, lp = 0.01, (1.0, 4)
+    a, A0, sig_iter, a_full = corr.calc_cm(xs, 1, 1, dt, lp, None)
+
+    assert a.shape == (4, 1) and A0.shape == (1, 1000)
+    assert a_full.shape == (4, 4)
+    xc = xs - xs.mean(axis = 1)[:, np.newaxis]
+    A = corr.lowpass_filter(A0, dt, *lp)
+    np.testing.assert_allclose(sig_iter[0], corr.calc_sig(xc - a @ A))
+
 @pytest.mark.parametrize(m, [
     # invalid x (1D)    
-    (np.random.randn(100), 2, 3, 0.1, (1.0, 4), (0.5, 2), False),
+    (np.random.randn(100), 2, 3, 0.1, (1.0, 4), (0.5, 2)),
     # empty x     
-    ([[]], 2, 3, 0.1, (1.0, 4), (0.5, 2), False),
+    ([[]], 2, 3, 0.1, (1.0, 4), (0.5, 2)),
     # non-numeric x    
-    ([['A', 'B'], ['C', 'D']], 2, 3, 0.1, (1.0, 4), (0.5, 2), False),
+    ([['A', 'B'], ['C', 'D']], 2, 3, 0.1, (1.0, 4), (0.5, 2)),
     # negative dt
-    (x, 2, 3, -0.1, (1.0, 4), (0.5, 2), False),
+    (x, 2, 3, -0.1, (1.0, 4), (0.5, 2)),
     # non-numeric dt
-    (x, 2, 3, 'a', (1.0, 4), (0.5, 2), False),
+    (x, 2, 3, 'a', (1.0, 4), (0.5, 2)),
     # zero dt
-    (x, 2, 3, 0.0, (1.0, 4), (0.5, 2), False),
+    (x, 2, 3, 0.0, (1.0, 4), (0.5, 2)),
     # NaN dt
-    (x, 2, 3, np.nan, (1.0, 4), (0.5, 2), False),
+    (x, 2, 3, np.nan, (1.0, 4), (0.5, 2)),
     # invalid filter parameters
-    (x, 2, 3, 0.1, (1.0,), (0.5, 2), False),
-    (x, 2, 3, 0.1, (1.0, 4), (0.5,), False), 
-    (x, 2, 3, 0.1, (), (0.5, 2), False),
-    (x, 2, 3, 0.1, (1.0, 4), (), False), 
-    (x, 2, 3, 0.1, (1.0,), (0.5, 2), False),
-    (x, 2, 3, 0.1, (1.0, 4), (0.5,), False), 
-    (x, 2, 3, 0.1, (1.0,2.0,3.0), (0.5, 2), False),
-    (x, 2, 3, 0.1, (1.0, 4), (0.5,2.0,4.0), False), 
-    # None highpass_params unsupported
-    (x, 2, 3, 0.1, (1.0, 4), None, False),
+    (x, 2, 3, 0.1, (1.0,), (0.5, 2)),
+    (x, 2, 3, 0.1, (1.0, 4), (0.5,)), 
+    (x, 2, 3, 0.1, (), (0.5, 2)),
+    (x, 2, 3, 0.1, (1.0, 4), ()), 
+    (x, 2, 3, 0.1, (1.0,), (0.5, 2)),
+    (x, 2, 3, 0.1, (1.0, 4), (0.5,)), 
+    (x, 2, 3, 0.1, (1.0,2.0,3.0), (0.5, 2)),
+    (x, 2, 3, 0.1, (1.0, 4), (0.5,2.0,4.0)), 
     # negative N_comp   
-    (x, -1, 3, 0.1, (1.0, 4), (0.5, 2), False),
+    (x, -1, 3, 0.1, (1.0, 4), (0.5, 2)),
     # N_comp > N
-    (x, 6, 3, 0.1, (1.0, 4), (0.5, 2), False),
+    (x, 6, 3, 0.1, (1.0, 4), (0.5, 2)),
     # negative N_iter
-    (x, 2, -1, 0.1, (1.0, 4), (0.5, 2), False),
+    (x, 2, -1, 0.1, (1.0, 4), (0.5, 2)),
 ])
-def test_find_cm_invalid(x, N_comp, N_iter, dt, lowpass_params, highpass_params, 
-                         verbose):
+def test_find_cm_invalid(
+    x, N_comp, N_iter, dt, lowpass_params, highpass_params
+):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         with pytest.raises(Exception):
-            corr.calc_cm(x, N_comp, N_iter, dt, lowpass_params, highpass_params, 
-                         verbose)
+            corr.calc_cm(x, N_comp, N_iter, dt, lowpass_params, highpass_params)
 
 ################################################################################
 ################################## calc_sigma ##################################
@@ -152,24 +184,33 @@ def test_pca_invalid(x, N_comp, sig, highpass_params):
 #################################### calc_a ####################################
 ################################################################################
 @pytest.mark.parametrize("x,A,a_exp", [
-    ([[1, 1, 1], [2, 2, 2]], [[3, 3, 3], [4, 4, 4]], 
-     [[1 / 3, 1 / 4], [2 / 3, 24 / 48]]),
-    ([[1, 1, 1]], [[3, 3, 3], [4, 4, 4]], 
-     [[1 / 3, 1 / 4]]),
-    ([[1, 1, 1], [2, 2, 2]], [[3, 3, 3]], 
-    [[1 / 3], [2 / 3]]),
-    # Complex A with real denominator via real(A)**2
-    ([[1, 1], [2, 2]], [[1 + 1j, 1 - 1j]], 
-    [[1], [2]]),
+    # Orthogonal modes: least squares equals the per-mode projection
+    ([[2, 0, 1], [0, 3, 0]], [[1, 0, 0], [0, 1, 0]], [[2, 0], [0, 3]]),
+    # Single mode
+    ([[1, 1, 1], [2, 2, 2]], [[3, 3, 3]], [[1 / 3], [2 / 3]]),
+    # Non-orthogonal modes: x = 2 * A0 + 3 * A1 exactly
+    ([[5, 3, 2]], [[1, 0, 1], [1, 1, 0]], [[2, 3]]),
+    # Complex mode: least squares a = x A^H / (A A^H)
+    ([[1, 1], [2, 2]], [[1 + 1j, 1 - 1j]], [[0.5], [1.0]]),
 ])
 def test_calc_a(x, A, a_exp):
-    x = np.array(x, dtype = np.float64)
-    # Preserve complex values for complex test case
-    _A_arr = np.array(A)
-    A = np.array(A, dtype = np.complex128 if np.iscomplexobj(_A_arr) else np.float64)
-    a_exp = np.array(a_exp, dtype = np.float64)
+    """
+    Check least-squares scaling factors, including non-orthogonal modes.
+    """
     a = corr.calc_a(x, A)
-    np.testing.assert_allclose(a, a_exp, equal_nan = True)
+    np.testing.assert_allclose(a, a_exp, atol = 1e-12)
+
+
+def test_calc_a_recovers_scaling_of_correlated_modes():
+    """
+    Check that noiseless mixtures of strongly correlated modes are
+    recovered exactly (per-mode projection gets these wrong).
+    """
+    rng = np.random.default_rng(2)
+    A0 = rng.normal(size = 500)
+    A = np.array([A0, A0 + 0.3 * rng.normal(size = 500)])
+    a_true = np.array([[1.5, -0.5], [0.2, 2.0], [0.0, 1.0]])
+    np.testing.assert_allclose(corr.calc_a(a_true @ A, A), a_true, atol = 1e-12)
 
 @pytest.mark.parametrize("x,A", [
     (1, [[3, 3, 3], [4, 4, 4]]), # 0D x
@@ -180,7 +221,8 @@ def test_calc_a(x, A, a_exp):
     ([[1, 1, 1], [2, 2, 2]], []), # empty A
     ([[1, 1, 1], [2, 2, 2]], [[3, 3], [4, 4]]), # mismatched time length
     ([['A'], ['B']], [[3, 3, 3], [4, 4, 4]]), # non-numeric x
-    ([[1, 1, 1], [2, 2, 2]], [['A', 'B', 'C'], ['D', 'E', 'F']]), # non-numeric A
+    # non-numeric A
+    ([[1, 1, 1], [2, 2, 2]], [['A', 'B', 'C'], ['D', 'E', 'F']]),
     ([[1, 1, np.nan], [2, 2, 2]], [[3, 3, 3], [4, 4, 4]]), # NaN in x
     ([[1, 1, 1], [2, 2, 2]], [[3, 3, np.nan], [4, 4, 4]]), # NaN in A
 ])
@@ -193,28 +235,27 @@ def test_calc_a_invalid(x, A):
 ################################################################################
 x = np.random.randn(5, 100) + 1j * np.random.randn(5, 100)
 y = np.random.randn(1000, 100) + 1j * np.random.randn(1000, 100)
-m = "z,theta,N_comp,N_iter,dt,lowpass_params,highpass_params,verbose"
+m = "z,theta,N_comp,N_iter,dt,lowpass_params,highpass_params"
 @pytest.mark.parametrize(m, [
     # basic test
-    (x, None, 2, 3, 0.1, (1.0, 4), (0.5, 2), False),
+    (x, None, 2, 3, 0.1, (1.0, 4), (0.5, 2)),
     # custom theta 
-    (x, np.zeros(x.shape[0]), 2, 3, 0.1, (1.0, 4), (0.5, 2), False),
+    (x, np.zeros(x.shape[0]), 2, 3, 0.1, (1.0, 4), (0.5, 2)),
     # N_comp = 0
-    (x, None, 0, 3, 0.1, (1.0, 4), (0.5, 2), False),
+    (x, None, 0, 3, 0.1, (1.0, 4), (0.5, 2)),
     # N_iter = 1
-    (x, None, 2, 1, 0.1, (1.0, 4), (0.5, 2), False),
-    # verbose = True
-    (x, None, 2, 3, 0.1, (1.0, 4), (0.5, 2), True),
+    (x, None, 2, 1, 0.1, (1.0, 4), (0.5, 2)),
     # different x format
-    (y, None, 2, 3, 0.1, (0.1, 4), (0.5, 4), False),
+    (y, None, 2, 3, 0.1, (0.1, 4), (0.5, 4)),
     # complex64 input promoted to complex128
-    (np.array(x, dtype = np.complex64), None, 2, 3, 0.1, (1.0, 4), (0.5, 2), False)
+    (np.array(x, dtype = np.complex64), None, 2, 3, 0.1, (1.0, 4), (0.5, 2))
 ])
-def test_calc_cm_complex(z, theta, N_comp, N_iter, dt, lowpass_params, 
-                         highpass_params, verbose):
+def test_calc_cm_complex(
+    z, theta, N_comp, N_iter, dt, lowpass_params, highpass_params
+):
     aI, aQ, AI, AQ, sigI_iter, sigQ_iter, aI_full, aQ_full, theta_out = \
         corr.calc_cm_complex(z, theta, N_comp, N_iter, dt, lowpass_params, 
-                             highpass_params, verbose)
+                             highpass_params)
     # check shapes
     assert aI.shape == (z.shape[0], N_comp)
     assert AI.shape == (N_comp, z.shape[1])
@@ -231,48 +272,47 @@ def test_calc_cm_complex(z, theta, N_comp, N_iter, dt, lowpass_params,
     else:
         np.testing.assert_allclose(theta_out, theta, equal_nan = True)
 
-m = "z,theta,N_comp,N_iter,dt,lowpass_params,highpass_params,verbose"
+m = "z,theta,N_comp,N_iter,dt,lowpass_params,highpass_params"
 @pytest.mark.parametrize(m, [
     # invalid x (1D)    
-    (np.random.randn(100), None, 2, 3, 0.1, (1.0, 4), (0.5, 2), False),
+    (np.random.randn(100), None, 2, 3, 0.1, (1.0, 4), (0.5, 2)),
     # empty x     
-    ([[]], None, 2, 3, 0.1, (1.0, 4), (0.5, 2), False),
+    ([[]], None, 2, 3, 0.1, (1.0, 4), (0.5, 2)),
     # non-numeric x    
-    ([['A', 'B'], ['C', 'D']], None, 2, 3, 0.1, (1.0, 4), (0.5, 2), False),
+    ([['A', 'B'], ['C', 'D']], None, 2, 3, 0.1, (1.0, 4), (0.5, 2)),
     # negative dt
-    (x, None, 2, 3, -0.1, (1.0, 4), (0.5, 2), False),
+    (x, None, 2, 3, -0.1, (1.0, 4), (0.5, 2)),
     # non-numeric dt
-    (x, None, 2, 3, 'a', (1.0, 4), (0.5, 2), False),
+    (x, None, 2, 3, 'a', (1.0, 4), (0.5, 2)),
     # zero dt
-    (x, None, 2, 3, 0.0, (1.0, 4), (0.5, 2), False),
+    (x, None, 2, 3, 0.0, (1.0, 4), (0.5, 2)),
     # invalid filter parameters
-    (x, None, 2, 3, 0.1, (1.0,), (0.5, 2), False),
-    (x, None, 2, 3, 0.1, (1.0, 4), (0.5,), False), 
-    (x, None, 2, 3, 0.1, (), (0.5, 2), False),
-    (x, None, 2, 3, 0.1, (1.0, 4), (), False), 
-    (x, None, 2, 3, 0.1, (1.0,), (0.5, 2), False),
-    (x, None, 2, 3, 0.1, (1.0, 4), (0.5,), False), 
-    (x, None, 2, 3, 0.1, (1.0,2.0,3.0), (0.5, 2), False),
-    (x, None, 2, 3, 0.1, (1.0, 4), (0.5,2.0,4.0), False), 
+    (x, None, 2, 3, 0.1, (1.0,), (0.5, 2)),
+    (x, None, 2, 3, 0.1, (1.0, 4), (0.5,)), 
+    (x, None, 2, 3, 0.1, (), (0.5, 2)),
+    (x, None, 2, 3, 0.1, (1.0, 4), ()), 
+    (x, None, 2, 3, 0.1, (1.0,), (0.5, 2)),
+    (x, None, 2, 3, 0.1, (1.0, 4), (0.5,)), 
+    (x, None, 2, 3, 0.1, (1.0,2.0,3.0), (0.5, 2)),
+    (x, None, 2, 3, 0.1, (1.0, 4), (0.5,2.0,4.0)), 
     # negative N_comp   
-    (x, None, -1, 3, 0.1, (1.0, 4), (0.5, 2), False),
+    (x, None, -1, 3, 0.1, (1.0, 4), (0.5, 2)),
     # N_comp > N
-    (x, None, 6, 3, 0.1, (1.0, 4), (0.5, 2), False),
+    (x, None, 6, 3, 0.1, (1.0, 4), (0.5, 2)),
     # negative N_iter
-    (x, None, 2, -1, 0.1, (1.0, 4), (0.5, 2), False),
+    (x, None, 2, -1, 0.1, (1.0, 4), (0.5, 2)),
     # invalid theta shape  
-    (x, [0, 1], 2, 3, 0.1, (1.0, 4), (0.5, 2), False),
-    (x, np.array([[0, 1]]), 2, 3, 0.1, (1.0, 4), (0.5, 2), False),
-    # None highpass_params unsupported
-    (x, None, 2, 3, 0.1, (1.0, 4), None, False),
+    (x, [0, 1], 2, 3, 0.1, (1.0, 4), (0.5, 2)),
+    (x, np.array([[0, 1]]), 2, 3, 0.1, (1.0, 4), (0.5, 2)),
 ])
-def test_calc_cm_complex_invalid(z, theta, N_comp, N_iter, dt, lowpass_params, 
-                                 highpass_params, verbose):
+def test_calc_cm_complex_invalid(
+    z, theta, N_comp, N_iter, dt, lowpass_params, highpass_params
+):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         with pytest.raises(Exception):
             corr.calc_cm_complex(z, theta, N_comp, N_iter, dt, lowpass_params, 
-                                 highpass_params, verbose)
+                                 highpass_params)
         
 ################################################################################
 ################################## remove_cm ###################################
@@ -330,11 +370,18 @@ AQ = np.array([[0, 1, 0], [1, 0, 1]], dtype = np.float64)
       [6 + 1j * 4, -5 + 1j * -1, -14 + 1j * -6]]),
     # Single timestream, idx = 1
     (z, aI, aQ, AI, AQ, 1, None, [6 + 1j * 4, -5 + 1j * -1, -14 + 1j * -6]),
-    # Custom theta
-    (z, aI, aQ, AI, AQ, 0, np.zeros(z.shape[0]), 
+    # Custom theta: a scalar for 1D z
+    (z, aI, aQ, AI, AQ, 0, 0.0, 
      [8 + 1j * 4, -3 + 1j * -1, -12 + 1j * -6]),
-    (z, aI, aQ, AI, AQ, 1, np.zeros(z.shape[0]), 
+    (z, aI, aQ, AI, AQ, 1, 0.0, 
      [6 + 1j * 4, -5 + 1j * -1, -14 + 1j * -6]),
+    # Custom theta: one angle per row of 2D z, or a scalar for every row
+    ([z, z], aI, aQ, AI, AQ, [0, 1], np.zeros(2), 
+     [[8 + 1j * 4, -3 + 1j * -1, -12 + 1j * -6],
+      [6 + 1j * 4, -5 + 1j * -1, -14 + 1j * -6]]),
+    ([z, z], aI, aQ, AI, AQ, [0, 1], 0.0, 
+     [[8 + 1j * 4, -3 + 1j * -1, -12 + 1j * -6],
+      [6 + 1j * 4, -5 + 1j * -1, -14 + 1j * -6]]),
     
 ])  
 def test_remove_cm_complex(z, aI, aQ, AI, AQ, idx, theta, y_exp):
@@ -353,7 +400,32 @@ def test_remove_cm_complex(z, aI, aQ, AI, AQ, idx, theta, y_exp):
         else:
             assert theta_out.shape == (z.shape[0],)
     else:
-        np.testing.assert_allclose(theta, theta_out, equal_nan = True)
+        theta_exp = np.broadcast_to(theta, np.shape(theta_out))
+        np.testing.assert_allclose(theta_out, theta_exp, equal_nan = True)
+
+
+@pytest.mark.parametrize("T", [50, 3])  # T = N: square z
+def test_remove_cm_complex_rotates_each_row_by_its_theta(T):
+    """
+    Check that each row of 2D z is rotated by its own theta: removing the
+    rotated common modes from rotated data gives the rotated residual. The
+    square case (T == N) used to rotate by column without raising.
+    """
+    rng = np.random.default_rng(0)
+    N, C = 3, 2
+    aI2, aQ2 = rng.normal(size=(N, C)), rng.normal(size=(N, C))
+    AI2, AQ2 = rng.normal(size=(C, T)), rng.normal(size=(C, T))
+    resid = rng.normal(size=(N, T)) + 1j * rng.normal(size=(N, T))
+    z_rot = aI2 @ AI2 + 1j * (aQ2 @ AQ2) + resid
+    theta = np.array([0.3, -1.2, 2.0])
+    z2 = z_rot * np.exp(1j * theta)[:, np.newaxis]
+
+    y, theta_out = corr.remove_cm_complex(
+        z2, aI2, aQ2, AI2, AQ2, np.arange(N), theta)
+
+    np.testing.assert_allclose(
+        y, resid * np.exp(1j * theta)[:, np.newaxis], atol = 1e-12)
+    np.testing.assert_allclose(theta_out, theta)
 
 @pytest.mark.parametrize("z,aI,aQ,AI,AQ,idx,theta", [
     (1, aI, aQ, AI, AQ, 0, None), # 0D z 
@@ -372,9 +444,89 @@ def test_remove_cm_complex(z, aI, aQ, AI, AQ, idx, theta, y_exp):
     (z, aI, aQ, AI, AQ, [0, -1], None),
     (z, aI, aQ, AI, AQ, 0, [0, 1]), # invalid theta shape
     (z, aI, aQ, AI, AQ, 0, np.array([[0, 1]])),
+    (z, aI, aQ, AI, AQ, 0, np.zeros(3)), # per-sample theta for 1D z
+    ([z, z], aI, aQ, AI, AQ, [0, 1], np.zeros(3)), # wrong length for 2D z
     # empty idx unsupported
     ([z, z], aI, aQ, AI, AQ, [], None),
 ])  
 def test_remove_cm_complex_invalid(z, aI, aQ, AI, AQ, idx, theta):
     with pytest.raises(Exception):
         corr.remove_cm_complex(z, aI, aQ, AI, AQ, idx, theta)
+
+
+def _calc_cm_reference(x, N_comp, N_iter, dt, lowpass_params,
+                       highpass_params):
+    """
+    The common-mode iteration written out plainly, with full copies at
+    every step, to check the memory-trimmed ``calc_cm`` against.
+    """
+    x = x - np.mean(x, axis = 1)[:, np.newaxis]
+    sig = np.sqrt(np.sum(x ** 2, axis = 1)[:, np.newaxis] / x.shape[1])
+    for i in range(N_iter):
+        xf = x if highpass_params is None else \
+            corr.highpass_filter(x, dt, *highpass_params)
+        x0 = xf / sig
+        C = x0 @ x0.T / x.shape[1]
+        eigval, eigvec = np.linalg.eig(C)
+        eigval, eigvec = np.real(eigval), np.real(eigvec)
+        order = np.flip(np.argsort(eigval))
+        a_full = sig * eigvec[:, order]
+        a = a_full[:, :N_comp]
+        A0 = (a.T @ (x / sig ** 2))
+        A = corr.lowpass_filter(A0, dt, *lowpass_params)
+        y = x - a @ A
+        if highpass_params is not None:
+            y = corr.highpass_filter(y, dt, *highpass_params)
+        sig = np.sqrt(np.sum(y ** 2, axis = 1)[:, np.newaxis] / x.shape[1])
+    return a, A0, sig, a_full
+
+
+@pytest.mark.parametrize('highpass_params', [(0.5, 2), None])
+def test_calc_cm_matches_plain_algebra(highpass_params):
+    """
+    The trimmed calc_cm (filters row by row, the normalization folded
+    into the covariance, the residual formed in place) gives the plainly
+    written algebra's result, and leaves its input unchanged.
+    """
+    rng = np.random.default_rng(5)
+    T, dt = 4000, 0.01
+    modes = rng.normal(size = (2, T))
+    x = rng.normal(size = (6, 2)) @ modes + 0.5 * rng.normal(size = (6, T))
+    x += rng.normal(size = (6, 1))
+    before = x.copy()
+    a, A0, sig_iter, a_full = corr.calc_cm(x, 2, 3, dt, (1.0, 4),
+                                           highpass_params)
+    np.testing.assert_array_equal(x, before)
+    a_r, A0_r, sig_r, a_full_r = _calc_cm_reference(x, 2, 3, dt, (1.0, 4),
+                                                    highpass_params)
+    # Eigenvectors are defined up to a sign
+    sign = np.sign(np.sum(a * a_r, axis = 0))
+    np.testing.assert_allclose(a * sign, a_r, rtol = 1e-8, atol = 1e-10)
+    np.testing.assert_allclose(A0 * sign[:, None], A0_r, rtol = 1e-8,
+                               atol = 1e-10)
+    np.testing.assert_allclose(sig_iter[-1][:, :1], sig_r, rtol = 1e-10)
+    assert a_full.shape == a_full_r.shape
+    # The modes removed reproduce the plain subtraction
+    y = corr.remove_cm(x, a, A0, np.arange(6))
+    np.testing.assert_array_equal(x, before)
+    np.testing.assert_allclose(y, x - a @ A0, rtol = 1e-12)
+    assert y is not x
+
+
+def test_pca_and_remove_cm_leave_inputs_alone():
+    """
+    pca and remove_cm never write into their inputs, with or without the
+    highpass, and remove_cm handles a complex input.
+    """
+    rng = np.random.default_rng(6)
+    x = rng.normal(size = (4, 500))
+    before = x.copy()
+    a, A = corr.pca(x, 2, highpass_params = (0.01, 1.0, 2))
+    np.testing.assert_array_equal(x, before)
+    a2, A2 = corr.pca(x, 2)
+    np.testing.assert_array_equal(x, before)
+    assert np.allclose(x, *[v @ w for v, w in [corr.pca(x, 4)]])
+    z = x + 1j * rng.normal(size = x.shape)
+    y = corr.remove_cm(z, a2, A2, np.arange(4))
+    np.testing.assert_allclose(y, z - a2 @ A2)
+    assert y.dtype == np.complex128

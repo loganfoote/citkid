@@ -10,21 +10,18 @@ Covers three linked analysis steps:
 Because steps 4 and 5 depend on the result of step 3, the three steps are
 always executed together as a single logical unit.
 
-Plots
------
-Left : ``20*log10(|zf_rmv|)`` vs ``ff``, with a
-       :class:`~pyqtgraph.LinearRegionItem` for the circle-fit mask.
-       A green dot marks the ``idx_t`` frequency after a successful run.
-Right: IQ loop — ``zf_rmv.imag`` vs ``zf_rmv.real`` — with the fitted
-       circle overlaid in red and the ``idx_t`` point marked in green.
+Plots:
+- Left: ``20*log10(|zf_rmv|)`` vs ``ff``, with a
+  ``pyqtgraph.LinearRegionItem`` for the circle-fit mask. A green dot marks
+  the ``idx_t`` frequency after a successful run.
+- Right: IQ loop (``zf_rmv.imag`` vs ``zf_rmv.real``) with the fitted circle
+  overlaid in red and the ``idx_t`` point marked in green.
 
-Mask interaction
-----------------
+Mask interaction:
 Hold **Shift** and left-click-drag on the amplitude plot to draw the mask
-window.  Press **Reset Mask** to restore the full frequency range.
+window. Press **Reset Mask** to restore the full frequency range.
 
-Step cascade
-------------
+Step cascade:
 After a successful run the panel emits ``downstream_rerun`` so that
 subsequent panels are automatically updated.
 """
@@ -38,15 +35,30 @@ from ...qt_compat import Qt as _Qt
 
 
 class _MaskViewBox(pg.ViewBox):
-    """ViewBox that emits ``sig_range_selected(lo, hi)`` on Shift + left-drag."""
+    """
+    ViewBox that emits ``sig_range_selected(lo, hi)`` on Shift + left-drag.
+    """
 
     sig_range_selected = QtCore.pyqtSignal(float, float)
 
     def __init__(self, *args, **kwargs):
+        """
+        Build the ViewBox.
+
+        Parameters:
+        *args, **kwargs: Passed to ``pg.ViewBox``.
+        """
         super().__init__(*args, **kwargs)
         self._drag_origin_x = None
 
     def mouseDragEvent(self, ev, axis=None):
+        """
+        Emit the dragged x range on Shift+drag; otherwise pan/zoom as usual.
+
+        Parameters:
+        ev (MouseDragEvent): The drag event.
+        axis (int or None): Axis to restrict the default drag to.
+        """
         if ev.modifiers() & _Qt.ShiftModifier:
             ev.accept()
             if ev.isStart():
@@ -79,60 +91,51 @@ class CircleFitPanel(StepPanel):
     """
 
     def setup_ui(self):
-        root = QtWidgets.QVBoxLayout(self)
-        root.setContentsMargins(6, 4, 6, 6)
-        root.setSpacing(4)
+        """
+        Build the buttons, status label, amplitude plot with mask region, and
+        IQ loop plot with circle fit, ``idx_t`` marker, and timestream.
+        """
+        # ---- control column, left of the plots ----
+        root, ctrl = self._side_column()
 
         self._plot_cache: dict = {}  # populated by prefetch_plot_data
-        # ---- control row ----
-        ctrl = QtWidgets.QHBoxLayout()
-        ctrl.setSpacing(8)
-
         self._reset_btn = QtWidgets.QPushButton("Reset Mask")
-        self._reset_btn.setFixedWidth(90)
         self._reset_btn.clicked.connect(self._reset_mask)
         ctrl.addWidget(self._reset_btn)
 
         self._run_btn = QtWidgets.QPushButton("Run")
-        self._run_btn.setFixedWidth(60)
-        self._run_btn.clicked.connect(self._on_run_clicked)
+        self._run_btn.setToolTip(
+            "Run this panel and the panels after it")
+        self._run_btn.clicked.connect(
+            lambda: self.run_from_here.emit())
         ctrl.addWidget(self._run_btn)
 
-        self._run_through_btn = QtWidgets.QPushButton("Run+")
-        self._run_through_btn.setFixedWidth(55)
-        self._run_through_btn.setToolTip("Run this panel and all following panels")
-        self._run_through_btn.clicked.connect(lambda: self.run_from_here.emit())
-        ctrl.addWidget(self._run_through_btn)
-
         self._save_btn = QtWidgets.QPushButton("Save")
-        self._save_btn.setFixedWidth(60)
         self._save_btn.clicked.connect(self._on_save_clicked)
         ctrl.addWidget(self._save_btn)
 
         self._bad_btn = QtWidgets.QPushButton("Bad Data")
-        self._bad_btn.setFixedWidth(75)
-        self._bad_btn.setToolTip("Mark this index as bad: fill all outputs with NaN")
+        self._bad_btn.setToolTip(
+            "Mark this index as bad: fill all outputs with NaN")
         self._bad_btn.clicked.connect(self._on_bad_data_clicked)
         ctrl.addWidget(self._bad_btn)
 
         self._status_label = QtWidgets.QLabel("\u2014")
-        self._status_label.setMinimumWidth(180)
+        self._status_label.setWordWrap(True)
         ctrl.addWidget(self._status_label)
 
         ctrl.addStretch()
-        root.addLayout(ctrl)
 
         # ---- plots ----
-        self._gw = pg.GraphicsLayoutWidget()
-        self._gw.setMinimumHeight(round(340 * self.plot_scale))
-        root.addWidget(self._gw)
+        self._gw = self._plot_widget(340)
+        root.addWidget(self._gw, stretch = 1)
 
-        self._plot_amp = self._gw.addPlot(row=0, col=0, title="Circle Fit Amplitude",
-                                           viewBox=_MaskViewBox())
+        self._plot_amp = self._gw.addPlot(row=0, col=0,
+                                          title="Circle Fit Amplitude",
+                                          viewBox=_MaskViewBox())
         self._plot_amp.setLabel('left', '|S21| (dB)')
         self._plot_amp.setLabel('bottom', 'Frequency (Hz)')
         self._plot_amp.showGrid(x=True, y=True, alpha=0.3)
-        self._plot_amp.setDownsampling(auto=True, mode='peak')
 
         self._plot_iq = self._gw.addPlot(row=0, col=1, title="IQ Loop")
         self._plot_iq.setLabel('left', 'Q (Im)')
@@ -146,13 +149,17 @@ class CircleFitPanel(StepPanel):
         _inc_brush = pg.mkBrush(100, 180, 255, 210)
         _exc_brush = pg.mkBrush(255, 140, 50, 180)
         self._amp_data = self._plot_amp.plot(pen=None, symbolBrush=_inc_brush,
-                                              symbolPen=None, symbolSize=4, name='data')
+                                             symbolPen=None, symbolSize=4,
+                                             name='data')
         self._amp_excl = self._plot_amp.plot(pen=None, symbolBrush=_exc_brush,
-                                              symbolPen=None, symbolSize=4, name='excluded')
+                                             symbolPen=None, symbolSize=4,
+                                             name='excluded')
         self._iq_data  = self._plot_iq.plot(pen=None, symbolBrush=_inc_brush,
-                                             symbolPen=None, symbolSize=4, name='data')
+                                            symbolPen=None, symbolSize=4,
+                                            name='data')
         self._iq_excl  = self._plot_iq.plot(pen=None, symbolBrush=_exc_brush,
-                                             symbolPen=None, symbolSize=4, name='excluded')
+                                            symbolPen=None, symbolSize=4,
+                                            name='excluded')
 
         # Circle fit overlay (red line)
         self._circle_fit = self._plot_iq.plot(
@@ -162,16 +169,19 @@ class CircleFitPanel(StepPanel):
         # idx_t markers (green dot on amplitude plot and IQ plot)
         _idx_brush = pg.mkBrush(80, 255, 80, 220)
         self._idx_t_amp = self._plot_amp.plot(
-            pen=None, symbolBrush=_idx_brush, symbolPen=None, symbolSize=8, name='ft'
+            pen=None, symbolBrush=_idx_brush, symbolPen=None, symbolSize=8,
+            name='ft'
         )
         self._idx_t_iq = self._plot_iq.plot(
-            pen=None, symbolBrush=_idx_brush, symbolPen=None, symbolSize=8, name='ft'
+            pen=None, symbolBrush=_idx_brush, symbolPen=None, symbolSize=8,
+            name='ft'
         )
 
         # zt_rmv timestream on IQ (light green, small dots)
         _ts_brush = pg.mkBrush(160, 220, 160, 80)
         self._zt_iq = self._plot_iq.plot(
-            pen=None, symbolBrush=_ts_brush, symbolPen=None, symbolSize=2, name='zt_rmv'
+            pen=None, symbolBrush=_ts_brush, symbolPen=None, symbolSize=2,
+            name='zt_rmv'
         )
 
         # Mask region indicator
@@ -183,7 +193,8 @@ class CircleFitPanel(StepPanel):
         self._plot_amp.addItem(self._region)
 
         # Connect Shift+drag signal
-        self._plot_amp.getViewBox().sig_range_selected.connect(self._on_range_selected)
+        self._plot_amp.getViewBox().sig_range_selected.connect(
+            self._on_range_selected)
 
         # State
         self._mask: np.ndarray | None = None
@@ -213,6 +224,16 @@ class CircleFitPanel(StepPanel):
         if self._ff_cache is not None:
             self._build_mask(self._ff_cache)
 
+    def clear_plots(self):
+        """
+        Blank every data curve and reset the status label.
+        """
+        for curve in (self._amp_data, self._amp_excl, self._iq_data,
+                      self._iq_excl, self._circle_fit, self._idx_t_amp,
+                      self._idx_t_iq, self._zt_iq):
+            curve.setData([], [])
+        self._status_label.setText("—")
+
     def get_params_for_step(self, step) -> dict:
         """Only ``fit_iq_circle`` takes a user parameter (``circ_mask``)."""
         if step.name == 'fit_iq_circle':
@@ -220,15 +241,21 @@ class CircleFitPanel(StepPanel):
         return {}
 
     def update_plots(self):
+        """
+        Plot the amplitude and IQ loop data (in and out of the mask), the
+        circle fit, the ``idx_t`` markers, and the ``zt_rmv`` timestream.
+        """
         di = self.data_idx
         DS = self.AR.DS
 
         # Use pre-computed numpy arrays from the prefetch cache when available.
-        cache = self._plot_cache.pop(di, None)
+        cache = self._pop_plot_cache()
 
         try:
-            ff     = cache['ff']     if cache else np.asarray(DS.ff[di],     dtype=np.float64)
-            zf_rmv = cache['zf_rmv'] if cache else np.asarray(DS.zf_rmv[di], dtype=np.complex128)
+            ff     = (cache['ff'] if cache
+                      else np.asarray(DS.ff[di], dtype=np.float64))
+            zf_rmv = (cache['zf_rmv'] if cache
+                      else np.asarray(DS.zf_rmv[di], dtype=np.complex128))
         except Exception as exc:
             self._status_label.setText(f"Data load error: {exc}")
             return
@@ -237,7 +264,8 @@ class CircleFitPanel(StepPanel):
         f_center = cache['f_center'] if cache else float(ff.mean())
         self._f_center = f_center
         ff_plot  = cache['ff_plot']  if cache else (ff - f_center) * 1e-3
-        amp_db   = cache['amp_db']   if cache else 20.0 * np.log10(np.abs(zf_rmv))
+        amp_db   = (cache['amp_db'] if cache
+                    else 20.0 * np.log10(np.abs(zf_rmv)))
         center_MHz = round(f_center * 1e-6, 2)
         xlabel = f"(f \u2212 {center_MHz} MHz) (kHz)"
         self._plot_amp.setLabel('bottom', xlabel)
@@ -287,9 +315,10 @@ class CircleFitPanel(StepPanel):
         # idx_t marker
         try:
             idx_t = cache['idx_t'] if cache else int(DS.idx_t[di])
-            if idx_t is not None:
+            if idx_t is not None and idx_t >= 0:  # -1: row marked bad
                 self._idx_t_amp.setData([ff_plot[idx_t]], [amp_db[idx_t]])
-                self._idx_t_iq.setData([zf_rmv[idx_t].real], [zf_rmv[idx_t].imag])
+                self._idx_t_iq.setData([zf_rmv[idx_t].real],
+                                       [zf_rmv[idx_t].imag])
             else:
                 self._idx_t_amp.setData([], [])
                 self._idx_t_iq.setData([], [])
@@ -315,6 +344,9 @@ class CircleFitPanel(StepPanel):
             self._plot_iq.autoRange()
 
     def autoscale_plots(self):
+        """
+        Auto-range the amplitude and IQ loop plots.
+        """
         self._plot_amp.autoRange()
         self._plot_iq.autoRange()
 
@@ -332,6 +364,9 @@ class CircleFitPanel(StepPanel):
         return mask
 
     def _reset_mask(self):
+        """
+        Reset the region to the full frequency range and clear the mask.
+        """
         if self._ff_cache is not None:
             lo = float((self._ff_cache.min() - self._f_center) * 1e-3)
             hi = float((self._ff_cache.max() - self._f_center) * 1e-3)
@@ -340,6 +375,12 @@ class CircleFitPanel(StepPanel):
         self._status_label.setText("Mask reset \u2014 click Run")
 
     def _on_range_selected(self, lo: float, hi: float):
+        """
+        Handle a Shift+drag mask selection from the ViewBox.
+
+        Parameters:
+        lo, hi (float): Selected range in shifted-kHz coordinates.
+        """
         self._region.setRegion((lo, hi))
         if self._ff_cache is not None:
             self._build_mask(self._ff_cache)
@@ -348,56 +389,34 @@ class CircleFitPanel(StepPanel):
     # ------------------------------------------------------------------
     # Execution helpers
     # ------------------------------------------------------------------
-
-    def _on_run_clicked(self):
-        if self._ff_cache is not None:
-            self._build_mask(self._ff_cache)
-        self._status_label.setText("Running\u2026")
-        QtWidgets.QApplication.processEvents()
-        ok = self.run_steps()
-        if ok:
-            self._status_label.setText("Done \u2713")
-            self.trigger_downstream()
-        else:
-            self._status_label.setText("Error \u2717")
-
-    def _on_save_clicked(self):
-        try:
-            self.save_outputs()
-            self._status_label.setText("Saved \u2713")
-        except Exception as exc:
-            self._status_label.setText("Save error \u2717")
-            print(f"Save error: {exc}")
-
-    def save_outputs(self):
-        """Save step outputs AND the ``circ_mask`` user param to zarr."""
-        circ_step = next(s for s in self.steps if s.name == 'fit_iq_circle')
-        user_params = self.get_params_for_step(circ_step)
-        if user_params:
-            self.AR._add_user_params(
-                user_params, circ_step.func_type,
-                self.data_idx, save=True
-            )
-        super().save_outputs()
-
+    
     def _on_step_error(self, step, exc):
+        """
+        Show and print a step error.
+
+        Parameters:
+        step (plStep): The step that failed.
+        exc (Exception): The exception it raised.
+        """
         msg = f"'{step.name}' failed: {exc}"
         self._status_label.setText(msg)
         print(msg)
 
     def _on_bad_data_clicked(self):
-        self._status_label.setText("Marking bad\u2026")
-        QtWidgets.QApplication.processEvents()
-        ok = self._write_nan_outputs()
-        if ok:
-            self._status_label.setText("Bad data marked \u2713")
-            self.trigger_downstream()
-        else:
-            self._status_label.setText("Bad data failed \u2717")
+        """
+        Mark the current row bad (same as the base class).
+        """
+        super()._on_bad_data_clicked()
 
-    def prefetch_plot_data(self, di: int):
-        """Pre-compute numpy arrays for *di* in the background prefetch thread."""
-        DS = self.AR.DS
+    def prefetch_plot_data(self, di: int, AR=None):
+        """
+        Pre-compute numpy arrays for *di* in the background prefetch thread.
+
+        Parameters:
+        di (int): Data index to prefetch.
+        AR (AnalysisRunner or None): Runner to read from (None: ``self.AR``).
+        """
+        DS = (self.AR if AR is None else AR).DS
         try:
             ff     = np.asarray(DS.ff[di],     dtype=np.float64)
             zf_rmv = np.asarray(DS.zf_rmv[di], dtype=np.complex128)
@@ -437,16 +456,25 @@ class CircleFitPanel(StepPanel):
 
         if not hasattr(self, '_plot_cache'):
             self._plot_cache = {}
-        self._plot_cache[di] = dict(
+        self._plot_cache[self._cache_key(AR, di)] = dict(
             ff=ff, ff_plot=ff_plot, f_center=f_center,
             zf_rmv=zf_rmv, amp_db=amp_db,
             xc=xc, yc=yc, idx_t=idx_t, zt=zt,
         )
 
     def _nan_outputs(self) -> dict:
+        """
+        Return bad-data placeholders for the circle fit outputs.
+
+        Returns:
+        outputs (dict): NaN ``circ_origin``, ``circ_radius``, and
+            ``theta_phase_offset``, and ``idx_t`` = -1 (an integer can't be
+            NaN; -1 marks the row bad, so check ``idx_t >= 0`` before using
+            it as an index).
+        """
         return {
-            'circ_origin':        np.complex128(np.nan + 1j * np.nan),
-            'circ_radius':        np.nan,
-            'idx_t':              np.int64(0),
+            'circ_origin': np.complex128(np.nan + 1j * np.nan),
+            'circ_radius': np.nan,
+            'idx_t': np.int64(-1),
             'theta_phase_offset': np.nan,
         }

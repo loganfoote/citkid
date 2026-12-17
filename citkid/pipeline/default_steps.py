@@ -3,7 +3,82 @@ import numpy as np
 from .framework import plStep
 from ..xcal import gain, circle, xcal 
 from ..res import fitter as res_fitter
- 
+from ..signal import psd
+from ..xcal import reduced_params
+
+
+def _theta_f(z, idx_t):
+    """
+    Convert the centered fine sweep to unwrapped theta, using the tone's
+    sweep point to fix the 2 pi branch.
+
+    Parameters:
+    z (np.array, complex): Centered fine sweep ``zf_cent``.
+    idx_t (int): Index of the sweep point nearest the tone. A negative value
+        (-1, written for rows marked bad) means there is none.
+
+    Returns:
+    thetaf (np.array, float): Unwrapped theta of the fine sweep.
+    """
+    idx_t = None if idx_t is None or idx_t < 0 else int(idx_t)
+    return circle.convert_to_theta(z, unwrap = True, idx_t = idx_t)
+
+
+def _dict_outputs_in_freq_order(func, prefix):
+    """
+    Adapt a reduced-parameter function that returns a dict to plStep outputs.
+
+    ``reduced_params.get_*_reduced_default_freqs`` return a dict keyed by
+    ``reduced_params.default_freq_keys(prefix)``, but a plStep needs a tuple
+    in ``return_names`` order. A dict would be taken as a single output.
+
+    Parameters:
+    func (callable): Function returning a dict keyed by
+        ``reduced_params.default_freq_keys(prefix)``.
+    prefix (str): Key prefix, 'sxx' or 'sfactor'.
+
+    Returns:
+    wrapped (callable): Function with the same arguments, returning a tuple of
+        the values in ``reduced_params._freqs`` order.
+    """
+    def wrapped(*args):
+        """
+        Call ``func`` and return its values as a tuple in frequency order.
+        """
+        result = func(*args)
+        keys = reduced_params.default_freq_keys(prefix)
+        return tuple(result[key] for key in keys)
+    wrapped.__name__ = func.__name__
+    wrapped.__module__ = func.__module__
+    return wrapped
+
+def _fit_iq_step(f, z, mask):
+    """
+    Fit an IQ loop with ``res.fitter.fit_nonlinear_iq`` for the ``fit_iq``
+    step, using the default guess, bounds, and a downward sweep.
+
+    Parameters:
+    f (np.array): frequencies in Hz.
+    z (np.array): complex S21 data.
+    mask (np.array of bool or None): only fits data where mask is True.
+        None fits all of the data.
+
+    Returns:
+    p0 (np.array): initial guess parameters.
+    popt (np.array): fit parameters.
+    nrmse (float): normalized root mean square error of the fit.
+    """
+    f = np.asarray(f)
+    z = np.asarray(z)
+    if mask is None:
+        mask = np.ones(len(f), dtype = bool)
+    p0, popt, _, nrmse, _ = res_fitter.fit_nonlinear_iq(
+        f[mask], z[mask], bounds = None, p0 = None, fr_guess = None,
+        fit_tau = True, tau_guess = None, downward = True, plotq = False
+    )
+    return p0, popt, nrmse
+
+
 ############################## Default cal steps ###############################
 # name, function, input parameter names, output parameter names, 
 # save, func_vectorized
@@ -21,20 +96,19 @@ default_cal_steps =\
  ('center_t', circle.cent_rot_s21, 
   ['zt_rmv', 'circ_origin', 'theta_phase_offset'], ['zt_cent'], 'per-row'),
 
- ('rotate_offres_t', lambda z, t: circle.cent_rot_s21(z, 0 + 0j, t), 
+ ('rotate_t_offres', lambda z, t: circle.cent_rot_s21(z, 0 + 0j, t), 
   ['zt_rmv', 'theta_phase_offset'], ['zt_cent'], 'per-row'),
 
- ('rotate_offres_f', lambda z, t: circle.cent_rot_s21(z, 0 + 0j, t), 
+ ('rotate_f_offres', lambda z, t: circle.cent_rot_s21(z, 0 + 0j, t), 
   ['zf_rmv', 'theta_phase_offset'], ['zf_cent'], 'per-row'),
 
- ('get_thetaf', lambda z, idx_t: circle.convert_to_theta(
-     z, unwrap = True, idx_t = idx_t), 
+ ('get_thetaf', _theta_f,
   ['zf_cent', 'idx_t'], ['thetaf'], 'per-row'),
 
  ('get_thetat', lambda z: circle.convert_to_theta(z, unwrap = False), 
   ['zt_cent'], ['thetat'], 'per-row'),
 
- ('get_xf', lambda ff, ft: 1 - ff / ft, 
+ ('get_xf', xcal.calc_x, 
   ['ff', 'ft'], ['xf'], 'per-row'),
 
  ('get_xt', np.polyval, 
@@ -44,9 +118,28 @@ default_cal_steps =\
  ('get_At', circle.convert_to_A, 
   ['zt_cent'], ['At'], 'per-row'),
 
- ('get_sparper', circle.get_spar_sper, 
+ ('get_sparper', 
+  lambda a, b, c, d: circle.get_spar_sper(a, b, c, d, return_freqs = True), 
   ['thetat', 'At', 'circ_radius', 'dt'], 
-  ['sparper_freq', 'spar', 'sper'], 'per-row'),
+  ['f_sparper', 'spar', 'sper'], 'per-row'),
+
+  ('get_sxx', lambda x, dt: psd.get_psd(x, dt, return_freqs = True),
+   ['xt', 'dt'],
+   ['f_sxx', 'sxx'], 'per-row'),
+
+   ('get_sxx_reduced',
+    _dict_outputs_in_freq_order(
+        reduced_params.get_sxx_reduced_default_freqs, 'sxx'),
+    ['f_sxx', 'sxx'], 
+    reduced_params.default_freq_keys('sxx'),
+    'per-row'),
+
+   ('get_sfactor_reduced',
+    _dict_outputs_in_freq_order(
+        reduced_params.get_sfactor_reduced_default_freqs, 'sfactor'),
+    ['f_sparper', 'spar', 'sper'], 
+    reduced_params.default_freq_keys('sfactor'),
+    'per-row')
   
 )
 
@@ -63,7 +156,7 @@ default_analysis_steps =\
  ('fit_iq_circle', circle.fit_iq_circle, 
   ['zf_rmv', 'circ_mask'], ['circ_origin', 'circ_radius'], 'per-row'),
 
- ('get_idx_t', lambda ff, ft: np.argmin(np.abs(ff - ft)), 
+ ('get_idx_t', xcal.nearest_index, 
   ['ff', 'ft'], ['idx_t'], 'per-row'),
 
  ('get_theta_phase_offset', circle.get_theta_phase_offset, 
@@ -77,10 +170,18 @@ default_analysis_steps =\
   ['ff', 'thetaf', 'thetat', 'xcal_idx0_offset', 'xcal_idx1_offset', 
    'xcal_std_cutoff'], ['xcal_mask'], 'per-row'),
 
- ('fit_x_theta', xcal.fit_x_theta, 
-  ['thetaf', 'xf', 'xcal_mask', 'poly_x_deg'], ['poly_x'], 'per-row'),
+ # Degree 3 is fixed on purpose: poly_x must have one shape per dataset.
+ # For another degree, define a custom step.
+ ('fit_x_theta',
+  lambda thetaf, xf, xcal_mask: xcal.fit_x_theta(
+                                    thetaf, xf, xcal_mask, poly_x_deg = 3), 
+  ['thetaf', 'xf', 'xcal_mask'], ['poly_x'], 'per-row'),
 
- ('fit_iq', res_fitter.fit_nonlinear_iq_pl, 
+ ('get_xcal_mask_fixed_theta', xcal.get_xcal_mask_fixed_theta,
+  ['thetaf', 'xcal_theta_min_offset', 'xcal_theta_max_offset'],
+  ['xcal_mask'], 'per-row'),
+
+ ('fit_iq', _fit_iq_step, 
   ['ff', 'zf_rmv', 'iq_mask'], ['iq_p0', 'iq_popt', 'iq_nrmse'], 'per-row'),
 )
 

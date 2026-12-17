@@ -3,7 +3,7 @@ import warnings
 
 def remove_gain(f, z, p_amp, p_phase):
     """
-    Removes the gain amplitude and phase from complex S21 data, given the raw
+    Remove the gain amplitude and phase from complex S21 data, given the raw
     data.
 
     Parameters:
@@ -30,7 +30,7 @@ def remove_gain(f, z, p_amp, p_phase):
 
 def get_res_mask(fg, fr_spans):
     """
-    Creates a mask for cutting resonances out of a gain sweep.
+    Create a mask for cutting resonances out of a gain sweep.
 
     Parameters:
     fg (np.array, float64): Gain sweep frequency data in Hz, sorted ascending.
@@ -50,10 +50,11 @@ def get_res_mask(fg, fr_spans):
         m += 'fres_all and qres_all are sorted.'
         raise ValueError(m)
     
+    numeric = (int, float, np.integer, np.floating)
     for c, s in fr_spans:
-        if not isinstance(c, (int, float)): 
+        if not isinstance(c, numeric):
             raise ValueError('Resonant frequency must be numeric')
-        if not isinstance(s, (int, float)):
+        if not isinstance(s, numeric):
             raise ValueError('Span must be numeric')
         if s < 0:
             raise ValueError('Span must be positive')
@@ -83,7 +84,7 @@ def get_res_mask(fg, fr_spans):
 
 def fit_gain(f, z, fr_spans, span_mult = 1):
     """
-    Fits the amplitude and phase of gain data. Amplitude is fit to a 2nd order.
+    Fit the amplitude and phase of gain data. Amplitude is fit to a 2nd order.
     polynomial and phase is fit to a 1st order polynomial.
 
     Parameters:
@@ -109,6 +110,8 @@ def fit_gain(f, z, fr_spans, span_mult = 1):
     shape_check = shape_check or (f.shape == tuple()) or (z.shape == tuple())
     if not shape_check:
         raise ValueError('f and z must be the same length')
+    if f.ndim != 1:
+        raise ValueError('f must be a 1D array')
     if len(f) < 4:
         raise ValueError('len(f) must be at least 4')
 
@@ -121,9 +124,12 @@ def fit_gain(f, z, fr_spans, span_mult = 1):
     # Cut out resonances
     mask = get_res_mask(f, [(fs[0], fs[1] * span_mult) for fs in fr_spans])
     f, z = f[mask], z[mask]
-    # Find indices in the center of False regions of the mask for phase fitting
+    # Runs of uncut points (between resonances) for phase fitting: found in
+    # the indices of the full arrays, then converted to indices of the cut
+    # arrays f, z
     false_groups = np.flatnonzero(np.diff(np.r_[True, ~mask, True]))
-    cut_ixs = false_groups.reshape(-1, 2)
+    n_kept = np.r_[0, np.cumsum(mask)]
+    cut_ixs = n_kept[false_groups.reshape(-1, 2)]
 
     # Convert to dB, phase
     dB = 20 * np.log10(np.abs(z))
@@ -166,7 +172,7 @@ def fit_gain(f, z, fr_spans, span_mult = 1):
 
 def make_fr_spans(fres_all, qres_all):
     """
-    Makes resonant frequency spans for cutting resonances out of gain data. 
+    Make resonant frequency spans for cutting resonances out of gain data. 
 
     Parameters:
     fres_all (np.array, float64, (M,)): Resonant frequencies in Hz, sorted

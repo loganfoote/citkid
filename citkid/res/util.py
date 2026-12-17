@@ -6,7 +6,7 @@ from scipy.interpolate import interp1d
 
 def calc_qc_qi(qr, amp):
     """
-    Calculates Qc and Qi from Qr and amp, where amp = Qr / Qc and
+    Calculate Qc and Qi from Qr and amp, where amp = Qr / Qc and
     1 / Qr = 1 / Qc + 1 / Qi.
 
     Parameters:
@@ -39,10 +39,49 @@ def calc_qc_qi(qr, amp):
     return qc, qi
 calc_qc_qi = np.vectorize(calc_qc_qi)
 
+def qi_qc(Qr, amp, Qr_err = None, amp_err = None):
+    """
+    Convert (Qr, amp) arrays to internal and coupling quality factors.
+
+    amp = Qr / Qc with 1 / Qr = 1 / Qi + 1 / Qc, so Qc = Qr / amp and
+    Qi = Qr / (1 - amp) (``calc_qc_qi``, for arrays, with NaN for invalid
+    inputs instead of raising, and with errors). amp at 1 (within 1e-6;
+    fits are bounded there) means the internal loss is unresolved:
+    Qi = inf. Other amp outside (0, 1) gives NaN. Errors are propagated to
+    first order, ignoring the Qr-amp covariance.
+
+    Parameters:
+    Qr (float or np.array): total quality factors.
+    amp (float or np.array): Qr / Qc.
+    Qr_err, amp_err (np.array or None): 1-sigma errors. Default None (the
+        returned errors are NaN).
+
+    Returns:
+    Qi (np.array): internal quality factors.
+    Qc (np.array): coupling quality factors.
+    Qi_err (np.array): 1-sigma error of Qi.
+    Qc_err (np.array): 1-sigma error of Qc.
+    """
+    Qr = np.asarray(Qr, dtype = np.float64)
+    amp = np.asarray(amp, dtype = np.float64)
+    at_one = np.abs(amp - 1) <= 1e-6
+    ok = (amp > 0) & (amp < 1) & ~at_one
+    with np.errstate(divide = 'ignore', invalid = 'ignore'):
+        Qc = np.where(ok | at_one, Qr / amp, np.nan)
+        Qi = np.where(ok, Qr / (1 - amp), np.where(at_one, np.inf, np.nan))
+        if Qr_err is None or amp_err is None:
+            nan = np.full(Qr.shape, np.nan)
+            return Qi, Qc, nan, nan.copy()
+        rq = np.asarray(Qr_err, dtype = np.float64) / Qr
+        ra = np.asarray(amp_err, dtype = np.float64)
+        Qc_err = Qc * np.sqrt(rq ** 2 + (ra / amp) ** 2)
+        Qi_err = Qi * np.sqrt(rq ** 2 + (ra / (1 - amp)) ** 2)
+    return Qi, Qc, Qi_err, Qc_err
+
 def bounds_check(p0, bounds):
     """
-    First flips bounds if they are reversed. Then, if p0 is not strictly within 
-    the bounds, modifies bounds to be 10% lower or higher than p0.
+    Flip bounds if they are reversed. Then, if p0 is not strictly within
+    the bounds, modify bounds to be 10% lower or higher than p0.
 
     Parameters:
     p0 (np.array): initial guesses for all parameters.
@@ -94,8 +133,8 @@ def bounds_check(p0, bounds):
 
 def calc_nrmse(z, z_fit):
     """
-    Given complex S21 data and values of the fit at the same frequencies, 
-    return the normalized root mean square error: 
+    Compute the normalized root mean square error between complex S21 data
+    and values of the fit at the same frequencies:
         nrmse = ||z - z_fit||^2 / ||z||^2. 
 
     Parameters:
@@ -121,7 +160,7 @@ def calc_nrmse(z, z_fit):
            nopython = True, cache = True)
 def cardan(a, b, c, d, largest = True):
     """
-    Analyticaly calculates the largest or smallest real root of a 3rd-order
+    Analytically calculate the largest or smallest real root of a 3rd-order
     polynomial using Cardan's method.
 
     Parameters:
@@ -169,7 +208,7 @@ def cardan(a, b, c, d, largest = True):
 
 def get_peak_fwhm(x, y):
     """
-    Gets the approximate index and fwhm of a peak in (x, y) data using 
+    Get the approximate index and fwhm of a peak in (x, y) data using 
     scipy.signal.find_peaks and scipy.signal.peak_widths. x data must be evenly
     sampled.
 
