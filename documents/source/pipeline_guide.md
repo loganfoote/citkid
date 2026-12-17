@@ -659,8 +659,9 @@ temperature, bath temperature, ...), each series point has its own
   background. `run_ts_series` does the same with the `'ts'` panels and any
   scalar output (e.g. `sxx_10`) on x and y.
 - `sweep_series.a_vs_power_fit` and `responsivity_fit` are ready-made
-  `SeriesXYFit`s; `pick_optimal_ares` and `save_popt` pick and save each
-  resonator's optimal tone power.
+  `SeriesXYFit`s. With `a_vs_power_fit` and `y_target` (below), the
+  window chooses each resonator's tone power; `pick_optimal_ares` and
+  `save_popt` pick and save a measured power without the window.
 - With `y_target` (e.g. the nonlinearity parameter $a_\mathrm{nl}$ to tune to), `run_iq_series`
   marks the x at which each resonator's fit reaches the target with a
   vertical line; Shift+click the plot (or drag the line) to choose a
