@@ -357,21 +357,22 @@ async def test_rebuild_stream_runs(tmp_path):
     meta = tmp_path / 's.zarr' / 'tune0' / 'streams' / 'zarr.json'
     assert meta.exists()
     meta.write_bytes(b'')
-    with pytest.raises(Exception):
-        dl.stream_runs(root)
+    with pytest.warns(UserWarning, match = 'rebuild_stream_runs'):
+        assert dl.stream_runs(root) == []
     root = dl.open_store(tmp_path / 's.zarr', mode = 'a')
     runs = dl.rebuild_stream_runs(root, 'tune0')
     after = dl.stream_runs(root)
     assert len(runs) == len(before) == 2
     keys = ('name', 'notes', 'dec_stage', 'duration_s', 'tone_set',
-            'calibration', 'tuning', 'complete', 'paths', 'run',
-            'setup', 'resonators', 'tones', 'created', 'nsamples')
+            'tone_sets', 'calibration', 'calibrations', 'tuning',
+            'complete', 'paths', 'run', 'setup', 'resonators', 'tones',
+            'nsamples')
     for a, b in zip(before, after):
         assert {k: a.get(k) for k in keys} == {k: b.get(k) for k in keys}
     assert before[0].get('tone_sets') == after[0].get('tone_sets') == [0, 1]
     assert 'tone_sets' not in after[1]
     # A broken stream group is left out of the rebuilt list
-    (tmp_path / 's.zarr' / 'tune0' / 'cal0' / 'write0' / 'ts1'
+    (tmp_path / 's.zarr' / 'tune0' / 'cal2' / 'write0' / 'ts1'
      / 'zarr.json').write_bytes(b'')
     runs = dl.rebuild_stream_runs(root, 'tune0')
     assert [r['run'] for r in runs] == [0]

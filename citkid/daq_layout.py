@@ -33,12 +33,14 @@ does no measurement and no analysis.
 import json
 import os
 import shutil
+import warnings
 import re
 import zipfile
 from datetime import datetime
 import numpy as np
 import zarr
 from . import CODE_INFO, __version__ as citkid_version
+from zarr.core.sync import collect_aiterator
 from .zarr_util import list_sets, set_name, to_jsonable
 
 LAYOUT_VERSION = 1
@@ -1076,28 +1078,28 @@ def remove_stream_run(tune, n):
 
 def _probe(parent, prefix):
     """
-    Yield the child groups ``prefix0``, ``prefix1``, ... of a group by
-    name, without listing the group (listing reads every child's
-    metadata and fails on a broken one), until a name is missing.
+    Yield the child groups named ``prefix`` + integer of a group, from
+    the store's directory listing (zarr's own listing reads every
+    child's metadata and fails on a broken one).
 
     Parameters:
     parent (zarr.Group): the group.
     prefix (str): the children's name prefix.
 
     Returns:
-    children (iterator of tuple): ``(n, child)``; ``child`` is None for
-        a group whose metadata cannot be read.
+    children (iterator of tuple): ``(n, child)`` in index order;
+        ``child`` is None for a group whose metadata cannot be read.
     """
-    n = 0
-    while True:
+    names = collect_aiterator(parent.store.list_dir(parent.path))
+    pattern = re.compile(re.escape(prefix) + r'(\d+)')
+    found = sorted((int(m.group(1)), name) for name in names
+                   for m in [pattern.fullmatch(name)] if m)
+    for n, name in found:
         try:
-            child = parent[set_name(n, prefix)]
-        except KeyError:
-            return
+            child = parent[name]
         except Exception:
             child = None
         yield n, child
-        n += 1
 
 def rebuild_stream_runs(root, tuning):
     """
@@ -1120,6 +1122,8 @@ def rebuild_stream_runs(root, tuning):
     runs (list of dict): the records written.
     """
     tune = root[tuning]
+    setup = {k: v for k, v in tune.attrs.get('setup', {}).items()
+             if k in SETUP_KEYS}
     found = {}
     for j, cal in _probe(tune, CAL_PREFIX):
         for w, write in _probe(cal, 'write'):
@@ -1141,24 +1145,25 @@ def rebuild_stream_runs(root, tuning):
                                duration_s = attrs.get('duration_s'),
                                tuning = tuning, tones = f'{tuning}/tones',
                                resonators = tune.attrs.get('resonators'),
-                               paths = [], complete = True,
-                               setup = {k: v for k, v in
-                                        tune.attrs.get('setup', {}).items()
-                                        if k in SETUP_KEYS},
-                               tone_set = cal.attrs.get('tone_set'),
-                               run = n, created = attrs.get('created'),
-                               calibration = f'{tuning}/{cal.basename}')
+                               paths = [], complete = True, run = n,
+                               created = attrs.get('created'), cals = {})
+                    if setup:
+                        rec['setup'] = setup
                     found[n] = rec
                 rec['paths'].append(path)
                 rec['complete'] = rec['complete'] and complete
-                sets = rec.setdefault('tone_sets', [])
-                if cal.attrs.get('tone_set') not in sets:
-                    sets.append(cal.attrs.get('tone_set'))
+                rec['cals'][str(cal.attrs.get('tone_set'))] = \
+                    f'{tuning}/{cal.basename}'
     for rec in found.values():
-        # One tone set: ``tone_set``; several (a run over the sets, each
-        # on its own calibration): ``tone_sets`` too, as stream_tone_sets
-        if len(rec['tone_sets']) == 1:
-            del rec['tone_sets']
+        # As stream_tone_sets records them: one tone set, or a run over
+        # several sets, each on its own calibration
+        cals = rec.pop('cals')
+        if len(cals) == 1:
+            (tone_set, cal), = cals.items()
+            rec.update(tone_set = int(tone_set), calibration = cal)
+        else:
+            rec.update(tone_sets = [int(t) for t in cals],
+                       calibrations = cals)
     runs = [to_jsonable(found[n]) for n in sorted(found)]
     try:
         del tune[STREAMS_GROUP]
@@ -1238,9 +1243,17 @@ def stream_runs(root, tuning = None):
         tune = root[set_name(k, 'tune')]
         if tuning is not None and tune.basename != tuning:
             continue
-        if STREAMS_GROUP not in tune:
+        try:
+            if STREAMS_GROUP not in tune:
+                continue
+            recs = tune[STREAMS_GROUP].attrs.get('runs', [])
+        except Exception as e:
+            warnings.warn(
+                f'{tune.path}/{STREAMS_GROUP} cannot be read ({e}): its '
+                'runs are left out. Rebuild it with '
+                'daq_layout.rebuild_stream_runs', stacklevel = 2)
             continue
-        for rec in tune[STREAMS_GROUP].attrs.get('runs', []):
+        for rec in recs:
             run = dict(rec, tuning = tune.basename,
                        group = set_name(int(rec['run']), TS_PREFIX))
             run['paths'] = list(rec.get('paths', []))
