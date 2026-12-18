@@ -1709,8 +1709,6 @@ def versions_html(key, items, attachments = None):
                  '</code></p>']
         if it.get('warning'):
             parts.append(warning_html(it['warning']))
-        if it.get('warning'):
-            parts.append(warning_html(it['warning']))
         if it.get('readout_diff'):
             parts.append(it['readout_diff'])
         if it.get('notes'):

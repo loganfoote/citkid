@@ -1278,32 +1278,6 @@ def set_warning(root, path, text):
     grp.attrs['notes_updated'] = _now()
     return grp
 
-def set_warning(root, path, text):
-    """
-    Set the warning of the store or of one group (attribute
-    ``warning``): a line the report site shows in a red box, apart from
-    the notes, so the reader cannot miss it (e.g. a known problem with
-    the data).
-
-    Parameters:
-    root (zarr.Group): the store root (writable).
-    path (str): the group, e.g. 'photons/dark'; '' for the store itself.
-    text (str): the warning; blank removes it.
-
-    The group's ``notes_updated`` attribute records when (the report site
-    rebuilds a device whose notes or warnings changed).
-
-    Returns:
-    grp (zarr.Group): the group written.
-    """
-    grp = root[path] if path else root
-    if text and text.strip():
-        grp.attrs['warning'] = text.strip()
-    elif 'warning' in grp.attrs:
-        del grp.attrs['warning']
-    grp.attrs['notes_updated'] = _now()
-    return grp
-
 def set_run_notes(root, tuning, n, text):
     """
     Set a timestream run's notes: in the tuning's run list and on each

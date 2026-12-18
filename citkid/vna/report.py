@@ -106,14 +106,15 @@ def sweep_info_text(root, k, table, cable_delay_s = None):
         m = a.get('measurement', {})
         lines.append('  Converted (not taken with the CRS): ' + (', '.join(
             f'{key} {v}' for key, v in m.items()) or 'no details'))
+    unknown = lambda v, unit = '': 'unknown' if v is None else f'{v}{unit}'
     lines += [
-        f"  Tone power: {a.get('amplitude')} dBm",
-        f"  Samples per point: {a.get('nsamps')}",
+        f"  Tone power: {unknown(a.get('amplitude'), ' dBm')}",
+        f"  Samples per point: {unknown(a.get('nsamps'))}",
         f"  Range: {a.get('fmin', np.nan) / 1e6:.1f}-"
         f"{a.get('fmax', np.nan) / 1e6:.1f} MHz",
         f"  Frequency step: df/f = {a.get('step')} ({a.get('spacing')} "
         'spacing)',
-        f"  Points per channel: {a.get('npoints_per_ch')}",
+        f"  Points per channel: {unknown(a.get('npoints_per_ch'))}",
         f"  Points: {grp['f'].shape[0]:,}"]
     if 'chunk_modules' in bands:
         lines += [

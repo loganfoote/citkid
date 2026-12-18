@@ -50,11 +50,12 @@ def load_vna_view(root, k = None):
         else root.attrs.get('device', 'store')
     parts = [f'{name}: vna{k}', f'{len(f):,} points',
              f'{f[0] / 1e6:.1f}-{f[-1] / 1e6:.1f} MHz']
-    if 'amplitude' in attrs:
+    # None in sweeps converted with sweep_to_zarr when not known
+    if attrs.get('amplitude') is not None:
         parts.append(f"{attrs['amplitude']:g} dBm")
-    if 'nsamps' in attrs:
+    if attrs.get('nsamps') is not None:
         parts.append(f"{attrs['nsamps']} samples per point")
-    if 'step' in attrs:
+    if attrs.get('step') is not None:
         parts.append(f"df/f = {attrs['step']:.2g}")
     npass = int(bands['chunk_passes'].max()) + 1 if \
         len(bands['chunk_passes']) else 0
