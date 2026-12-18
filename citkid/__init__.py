@@ -14,6 +14,45 @@ _os.environ['PYQTGRAPH_QT_LIB'] = 'PyQt5'
 # never uses periscope. This only works if rfmux is imported after citkid.
 _os.environ.setdefault('CRS_EMBEDDED', '1')
 
+
+def _preload_msvc_runtime():
+    """
+    On Windows, load the system's Microsoft C++ runtime DLLs into the
+    process before anything imports PyQt5.
+
+    The PyQt5 wheel bundles an old copy of the runtime (14.26) in
+    PyQt5/Qt5/bin. Once Qt loads it, Windows reuses it for every later
+    module that needs a DLL of the same name, and newer torch builds fail
+    to start on it ("WinError 1114 ... c10.dll") when torch is imported
+    after Qt. Loading the system copy first (installed and updated by the
+    Visual C++ Redistributable) makes Qt and torch both use that one. This
+    only works if citkid is imported before PyQt5.
+
+    Returns:
+    handles (list): the loaded DLLs, kept so they stay loaded. Empty off
+        Windows, or if a DLL is missing or fails to load.
+    """
+    import sys
+    if sys.platform != 'win32':
+        return []
+    import ctypes
+    system32 = _os.path.join(_os.environ.get('SystemRoot', r'C:\Windows'),
+                             'System32')
+    handles = []
+    for name in ('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll',
+                 'msvcp140_1.dll', 'msvcp140_2.dll', 'concrt140.dll'):
+        path = _os.path.join(system32, name)
+        if not _os.path.exists(path):
+            continue
+        try:
+            handles.append(ctypes.WinDLL(path))
+        except OSError:
+            pass
+    return handles
+
+
+_MSVC_RUNTIME = _preload_msvc_runtime()
+
 try:
     from importlib.metadata import PackageNotFoundError, version
 except ImportError:  # pragma: no cover - fallback for older Python
