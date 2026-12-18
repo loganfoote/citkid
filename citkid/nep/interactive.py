@@ -12,7 +12,8 @@ from ..qt_compat import fg
 from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
 from ..qt_compat import (
-    TITLE_BAR_MARGIN, delete_on_close, fit_window_to_screen, get_qapp,
+    LogAxisItem, TITLE_BAR_MARGIN, delete_on_close, fit_window_to_screen,
+    get_qapp,
     hint_label, scale_plot_fonts, toggle_help_dialog, widget_font_stylesheet,
 )
 from .batch import check_sets, per_set_powers, per_set_values
@@ -309,7 +310,9 @@ class NEPFitWindow(QtWidgets.QMainWindow):
             '[R] rescale    drag line: p_min    [H] help')
         layout.addWidget(self._hints_label)
 
-        self._plot_widget = pg.PlotWidget()
+        self._plot_widget = pg.PlotWidget(
+            axisItems={'bottom': LogAxisItem('bottom'),
+                       'left': LogAxisItem('left')})
         self._plot = self._plot_widget.getPlotItem()
         self._plot.setLogMode(x=True, y=True)
         self._plot.showGrid(x=True, y=True, alpha=0.3)

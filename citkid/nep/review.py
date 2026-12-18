@@ -20,8 +20,8 @@ import pyqtgraph as pg
 from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 from ..qt_compat import Qt, add_help, delete_on_close, fg
 from ..qt_compat import (
-    fit_window_to_screen, forward_keys, freeze_heights, get_qapp,
-    widget_font_stylesheet)
+    LogAxisItem, fit_window_to_screen, forward_keys, freeze_heights,
+    get_qapp, widget_font_stylesheet)
 from ..pipeline.interactive import marks as _marks
 from ..pipeline.interactive.photon_thresholds import ToneOverviewWindow
 from ..responsivity.funcs import responsivity_int_x0
@@ -220,7 +220,9 @@ class NEPReviewWindow(QtWidgets.QMainWindow):
                                            brush = pg.mkBrush(80, 160, 255))
         self.x_plot.addItem(self.x_points)
         self.x_fit = self.x_plot.plot(pen = pg.mkPen('r', width = 2))
-        self.nep_plot = self.plots.addPlot(row = 1, col = 0)
+        self.nep_plot = self.plots.addPlot(
+            row = 1, col = 0, axisItems = {'bottom': LogAxisItem('bottom'),
+                                           'left': LogAxisItem('left')})
         self.nep_plot.setLabel('bottom', 'Incident power (W)')
         self.nep_plot.setLabel('left', 'NEP (W/Hz^0.5)')
         self.nep_plot.setLogMode(x = True, y = True)

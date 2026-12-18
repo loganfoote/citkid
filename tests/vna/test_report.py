@@ -39,3 +39,26 @@ def test_export_vna_report(tmp_path):
     assert np.nanmax(np.abs(gain['phase'] - gain['phase_fit'])) < 1.
     table = pd.read_csv(paths['csv'])
     assert len(table) == len(truth)
+
+
+def test_plot_vna_results_frequency_axis():
+    """
+    The frequency axis is in MHz with thousands separators.
+    """
+    import matplotlib
+    matplotlib.use('Agg')
+    from citkid.vna.report import plot_vna_results
+    f = np.linspace(1.0e9, 2.5e9, 20000)
+    y = np.ones_like(f, dtype = complex)
+    fr = np.array([1.2e9, 2.3e9])
+    table = pd.DataFrame(dict(
+        fr = fr, Qr = [2e4, 3e4], Qi = [4e4, 5e4], Qc = [4e4, 6e4],
+        phi = [0.1, -0.1], valid_fr = [True, True], valid_Qi = [True, True],
+        valid_Qc = [True, True], valid_phi = [True, True]))
+    fig = plot_vna_results(f, y, table)
+    ax = fig.axes[-1]
+    assert ax.get_xlabel() == 'Frequency (MHz)'
+    assert ax.xaxis.get_major_formatter()(1500., 0) == '1,500'
+    lo, hi = ax.get_xlim()
+    assert 1100 < lo < 1200 and 2300 < hi < 2500
+    matplotlib.pyplot.close(fig)

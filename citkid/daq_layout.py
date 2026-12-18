@@ -1074,6 +1074,100 @@ def remove_stream_run(tune, n):
         raise ValueError(f'run {n} is not the last run ({len(runs)} runs)')
     grp.attrs['runs'] = runs[:-1]
 
+def _probe(parent, prefix):
+    """
+    Yield the child groups ``prefix0``, ``prefix1``, ... of a group by
+    name, without listing the group (listing reads every child's
+    metadata and fails on a broken one), until a name is missing.
+
+    Parameters:
+    parent (zarr.Group): the group.
+    prefix (str): the children's name prefix.
+
+    Returns:
+    children (iterator of tuple): ``(n, child)``; ``child`` is None for
+        a group whose metadata cannot be read.
+    """
+    n = 0
+    while True:
+        try:
+            child = parent[set_name(n, prefix)]
+        except KeyError:
+            return
+        except Exception:
+            child = None
+        yield n, child
+        n += 1
+
+def rebuild_stream_runs(root, tuning):
+    """
+    Rebuild a tuning's run list (``tune{k}/streams``) from the stream
+    groups under its calibrations, after the list was lost (e.g. a copy
+    or a write cut off left ``streams/zarr.json`` empty). Each
+    ``cal{j}/write{w}/ts{n}`` whose attributes can be read becomes run
+    n, with the stream's ``name``, ``notes``, ``dec_stage`` and
+    ``duration_s``, the calibration's ``tone_set`` (``tone_sets`` too
+    when the run covers several), the tuning's readout ``setup``
+    (``SETUP_KEYS``), and ``complete`` True when the stream has ``dt``
+    and ``z``. Stream groups that cannot be read are
+    left out, so remove a broken one first.
+
+    Parameters:
+    root (zarr.Group): the store root, writable.
+    tuning (str): the tuning, e.g. 'tune0'.
+
+    Returns:
+    runs (list of dict): the records written.
+    """
+    tune = root[tuning]
+    found = {}
+    for j, cal in _probe(tune, CAL_PREFIX):
+        for w, write in _probe(cal, 'write'):
+            for n, grp in _probe(write, TS_PREFIX):
+                if grp is None:
+                    continue
+                path = grp.path
+                try:
+                    attrs = dict(grp.attrs)
+                    complete = 'dt' in grp and 'z' in grp
+                except Exception:
+                    continue
+                n = int(attrs.get('run', n))
+                rec = found.get(n)
+                if rec is None:
+                    rec = dict(name = attrs.get('name', ''),
+                               notes = attrs.get('notes', ''),
+                               dec_stage = attrs.get('dec_stage'),
+                               duration_s = attrs.get('duration_s'),
+                               tuning = tuning, tones = f'{tuning}/tones',
+                               resonators = tune.attrs.get('resonators'),
+                               paths = [], complete = True,
+                               setup = {k: v for k, v in
+                                        tune.attrs.get('setup', {}).items()
+                                        if k in SETUP_KEYS},
+                               tone_set = cal.attrs.get('tone_set'),
+                               run = n, created = attrs.get('created'),
+                               calibration = f'{tuning}/{cal.basename}')
+                    found[n] = rec
+                rec['paths'].append(path)
+                rec['complete'] = rec['complete'] and complete
+                sets = rec.setdefault('tone_sets', [])
+                if cal.attrs.get('tone_set') not in sets:
+                    sets.append(cal.attrs.get('tone_set'))
+    for rec in found.values():
+        # One tone set: ``tone_set``; several (a run over the sets, each
+        # on its own calibration): ``tone_sets`` too, as stream_tone_sets
+        if len(rec['tone_sets']) == 1:
+            del rec['tone_sets']
+    runs = [to_jsonable(found[n]) for n in sorted(found)]
+    try:
+        del tune[STREAMS_GROUP]
+    except KeyError:
+        pass
+    grp = create_group(tune, STREAMS_GROUP, 'raw')
+    grp.attrs['runs'] = runs
+    return runs
+
 def _stream_size(root, run):
     """
     Keep a run's finished streams and add its sample count and chunk

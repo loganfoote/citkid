@@ -74,7 +74,8 @@ from .. import daq_layout as dl
 from ..qt_compat import fg
 from ..qt_compat import add_help
 from ..qt_compat import (
-    delete_on_close, fit_window_to_screen, get_qapp, widget_font_stylesheet
+    LogAxisItem, Qt, delete_on_close, fit_window_to_screen, get_qapp,
+    widget_font_stylesheet
 )
 from ..xcal.tangent import loop_tangent_shift
 from .procedures import (
@@ -164,6 +165,18 @@ def load_run_view(root, run, set_rows, chunks = 1, tone = None, start = 0):
         chunks = (min(int(chunks), n_chunks - start), n_chunks),
         start = start,
         t0 = a * float(np.asarray(stream['dt'][...])))
+
+def fix_lines(label, n):
+    """
+    Fix a word-wrapped label at the height of ``n`` lines, so the panel
+    does not move when its text changes.
+
+    Parameters:
+    label (QLabel): the label.
+    n (int): lines of text it shows.
+    """
+    label.setFixedHeight(label.fontMetrics().lineSpacing() * n + 4)
+
 
 def plot_view(ts_plot, iq_plot, psd_plot, cal, p, r, mode = 0,
               offset = False, show_psd = False, label = ''):
@@ -524,6 +537,7 @@ class StreamWindow(QtWidgets.QMainWindow):
         self.clear_btn.clicked.connect(self.clear_tones)
         self.written_label = QtWidgets.QLabel()
         self.written_label.setWordWrap(True)
+        fix_lines(self.written_label, 2)
         form.addRow('Stage', self.write_dec)
         form.addRow('Chunk', self.chunk_box)
         form.addRow(action_row(self.write_btn))
@@ -645,6 +659,7 @@ class StreamWindow(QtWidgets.QMainWindow):
         outer.addLayout(row)
         self.status = QtWidgets.QLabel()
         self.status.setWordWrap(True)
+        fix_lines(self.status, 3)
         outer.addWidget(self.status)
         self._inputs = (self.tune_box, self.set_box, self.cal_box,
                         self.cal_notes_edit,
@@ -656,8 +671,13 @@ class StreamWindow(QtWidgets.QMainWindow):
         self._scroll = QtWidgets.QScrollArea()
         self._scroll.setWidget(self._panel)
         self._scroll.setWidgetResizable(True)
+        # The scrollbar is always there, so the panel's width (and the
+        # edge beside the plots) stays put when its height changes
+        self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         # As wide as the panel wants, up to half the screen
-        width = self._panel.sizeHint().width() + 40
+        width = (self._panel.sizeHint().width() + 40
+                 + self._scroll.verticalScrollBar().sizeHint().width())
         screen = QtWidgets.QApplication.primaryScreen()
         if screen is not None:
             width = min(width, screen.availableGeometry().width() // 2)
@@ -763,7 +783,9 @@ class StreamWindow(QtWidgets.QMainWindow):
         self.iq_plot.setLabel('bottom', 'I')
         self.iq_plot.setLabel('left', 'Q')
         # The PSD of what the timestream plot shows (the box)
-        self.psd_plot = pg.PlotWidget()
+        self.psd_plot = pg.PlotWidget(
+            axisItems = {'bottom': LogAxisItem('bottom', fmt = 'g'),
+                         'left': LogAxisItem('left')})
         self.psd_plot.setLogMode(x = True, y = True)
         self.psd_plot.setLabel('bottom', 'Frequency (Hz)')
         self.psd_plot.addLegend()

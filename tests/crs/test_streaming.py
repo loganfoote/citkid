@@ -340,6 +340,43 @@ async def test_stream_tone_sets(tmp_path):
     assert 'ts5: c, tune0, tune0/cal4' in text
 
 @pytest.mark.asyncio
+async def test_rebuild_stream_runs(tmp_path):
+    """
+    An empty ``streams/zarr.json`` (a copy or write cut off) is rebuilt
+    from the stream groups: the same records, a stream group that
+    cannot be read left out.
+    """
+    crs = make_crs()
+    await crs.attach()
+    root, tune = make_tuning(tmp_path, crs)
+    kw = dict(npoints_fine = 40, npoints_gain = 10, verbose = False)
+    await stream_tone_sets(crs, tune, 'dark', 0.5, 6, notes = 'off', **kw)
+    await stream_tone_sets(crs, tune, 'light', 0.5, 6, set_idxs = [0],
+                           calibrations = {0: 'tune0/cal0'}, **kw)
+    before = dl.stream_runs(root)
+    meta = tmp_path / 's.zarr' / 'tune0' / 'streams' / 'zarr.json'
+    assert meta.exists()
+    meta.write_bytes(b'')
+    with pytest.raises(Exception):
+        dl.stream_runs(root)
+    root = dl.open_store(tmp_path / 's.zarr', mode = 'a')
+    runs = dl.rebuild_stream_runs(root, 'tune0')
+    after = dl.stream_runs(root)
+    assert len(runs) == len(before) == 2
+    keys = ('name', 'notes', 'dec_stage', 'duration_s', 'tone_set',
+            'calibration', 'tuning', 'complete', 'paths', 'run',
+            'setup', 'resonators', 'tones', 'created', 'nsamples')
+    for a, b in zip(before, after):
+        assert {k: a.get(k) for k in keys} == {k: b.get(k) for k in keys}
+    assert before[0].get('tone_sets') == after[0].get('tone_sets') == [0, 1]
+    assert 'tone_sets' not in after[1]
+    # A broken stream group is left out of the rebuilt list
+    (tmp_path / 's.zarr' / 'tune0' / 'cal0' / 'write0' / 'ts1'
+     / 'zarr.json').write_bytes(b'')
+    runs = dl.rebuild_stream_runs(root, 'tune0')
+    assert [r['run'] for r in runs] == [0]
+
+@pytest.mark.asyncio
 async def test_calibrate_and_write_set_tones(tmp_path):
     crs = make_crs()
     await crs.attach()

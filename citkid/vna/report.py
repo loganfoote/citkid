@@ -248,14 +248,14 @@ def plot_vna_results(f, y, table, title = '', n_bins = 6000,
         ax = axs[0]
         tau, phase, phase_fit = cable_delay(f, gain)
         gdb = 20 * np.log10(np.maximum(np.abs(gain), 1e-12))
-        ax.plot(f[idx] / 1e9, gdb[idx], color = c(0), lw = 1.,
+        ax.plot(f[idx] / 1e6, gdb[idx], color = c(0), lw = 1.,
                 label = '|gain|')
         ax.set_ylabel('|gain| (dB)', color = c(0))
         ax.grid(True, alpha = 0.3)
         ax2 = ax.twinx()
-        ax2.plot(f[idx] / 1e9, phase[idx], color = c(3), lw = 1.,
+        ax2.plot(f[idx] / 1e6, phase[idx], color = c(3), lw = 1.,
                  label = 'gain phase')
-        ax2.plot(f[idx] / 1e9, phase_fit[idx], color = c(3), lw = 1.,
+        ax2.plot(f[idx] / 1e6, phase_fit[idx], color = c(3), lw = 1.,
                  ls = '--', label = f'line: cable delay {tau * 1e9:.2f} ns')
         ax2.set_ylabel('phase (rad)', color = c(3))
         lines = ax.get_lines() + ax2.get_lines()
@@ -264,17 +264,17 @@ def plot_vna_results(f, y, table, title = '', n_bins = 6000,
         axs = axs[1:]
     ax = axs[0]
     lo, hi = np.minimum.reduceat(db, idx), np.maximum.reduceat(db, idx)
-    x = f[idx] / 1e9
+    x = f[idx] / 1e6
     ax.fill_between(x, lo, hi, color = c(0), lw = 0, alpha = 0.35)
     ax.plot(x, lo, color = c(0), lw = 1.)
     ax.plot(x, hi, color = c(0), lw = 1.)
     px, py = _dip_points(f, db, table.fr.values, table.Qr.values)
     good = table.valid_Qi.values.astype(bool)
-    ax.plot(px[good] / 1e9, py[good], 'o', color = c(1), ms = 4.5,
+    ax.plot(px[good] / 1e6, py[good], 'o', color = c(1), ms = 4.5,
             mec = 'white', mew = 0.5, zorder = 3,
             label = f'resonance ({good.sum()})')
     if (~good).any():
-        ax.plot(px[~good] / 1e9, py[~good], 'o', mfc = 'none', mec = c(1),
+        ax.plot(px[~good] / 1e6, py[~good], 'o', mfc = 'none', mec = c(1),
                 ms = 5, mew = 1., zorder = 3,
                 label = f'unreliable fit ({(~good).sum()})')
     ax.set_ylabel('|S21 / gain| (dB)')
@@ -289,7 +289,7 @@ def plot_vna_results(f, y, table, title = '', n_bins = 6000,
         if log and keep.sum() > 2:
             p0, p1 = np.percentile(v[keep], clip)
             keep &= (v >= p0) & (v <= p1)
-        ax.plot(table.fr.values[keep] / 1e9, v[keep], 'o', color = c(0),
+        ax.plot(table.fr.values[keep] / 1e6, v[keep], 'o', color = c(0),
                 ms = 3.5, mec = 'none')
         if log:
             ax.set_yscale('log')
@@ -301,16 +301,16 @@ def plot_vna_results(f, y, table, title = '', n_bins = 6000,
     ax.set_xscale('log')
     ax.xaxis.set_major_locator(
         LogLocator(base = 10, subs = (1., 1.5, 2., 3., 4., 5., 7.)))
-    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f'{v:g}'))
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f'{v:,.0f}'))
     ax.xaxis.set_minor_formatter(NullFormatter())
-    ax.set_xlabel('Frequency (GHz)')
+    ax.set_xlabel('Frequency (MHz)')
     # The figure is taller than a screen: every panel keeps its tick
     # labels, so the frequency can be read without scrolling
     for other in axs:
         other.tick_params(axis = 'x', labelbottom = True)
     if len(table):
         # The resonances' range (5% margin): the rest of the sweep is empty
-        ax.set_xlim(table.fr.min() / 1.05 / 1e9, table.fr.max() * 1.05 / 1e9)
+        ax.set_xlim(table.fr.min() / 1.05 / 1e6, table.fr.max() * 1.05 / 1e6)
     fig.suptitle(title)
     fig.tight_layout()
     return fig

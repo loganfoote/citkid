@@ -727,3 +727,21 @@ def test_install_desktop_entry(qapp, tmp_path):
         qt_compat.set_app_icon(qapp)
     assert inst.called and qapp.applicationName() == 'citkid'
     assert qapp.desktopFileName() == 'citkid'
+
+
+def test_log_axis_item_ticks(qapp):
+    """
+    LogAxisItem: one tick per decade, labelled 1e-17, 1e-16, ... (or
+    1, 10, 100 with fmt 'g'), and no SI-prefix scaling of the label.
+    """
+    from citkid.qt_compat import LogAxisItem
+    axis = LogAxisItem('left')
+    ticks = axis.logTickValues(-17.3, -14.6, 300, [])
+    assert ticks == [(1.0, [-17.0, -16.0, -15.0])]
+    assert axis.logTickStrings([-17., -16., -15.], 1., 1.) == [
+        '1e-17', '1e-16', '1e-15']
+    assert axis.autoSIPrefix is False
+    axis = LogAxisItem('bottom', fmt = 'g')
+    assert axis.logTickStrings([0., 1., 2.], 1., 1.) == ['1', '10', '100']
+    # Less than a decade in view: the decades on either side
+    assert axis.logTickValues(1.2, 1.8, 300, []) == [(1.0, [1.0, 2.0])]

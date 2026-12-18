@@ -18,8 +18,8 @@ import pyqtgraph as pg
 from pyqtgraph.Qt import QtWidgets
 from ...qt_compat import add_help
 from ...qt_compat import (
-    Qt, delete_on_close, fit_window_to_screen, forward_keys, freeze_heights,
-    get_qapp, widget_font_stylesheet
+    LogAxisItem, Qt, delete_on_close, fit_window_to_screen, forward_keys,
+    freeze_heights, get_qapp, widget_font_stylesheet
 )
 from .marks import ask_note, ask_reason, reason_and_scope, mark_label, record, registry
 from .photon_thresholds import _message_box
@@ -62,61 +62,6 @@ def _ts_label(ts):
     label (str): e.g. 'ts0 dark0'.
     """
     return f"{ts.get('run', '')} {ts.get('name', '')}".strip() or 'timestream'
-
-
-class LogAxisItem(pg.AxisItem):
-    """
-    Axis of a log-scaled plot with plain tick labels: 1e-16, 1e-15, ...
-    (or 1, 10, 100 for frequencies), not powers with superscripts.
-
-    Attributes:
-    fmt (str): 'e' for 1e-16 style labels, 'g' for 1, 10, 100.
-    """
-
-    def __init__(self, orientation, fmt = 'e', **kwargs):
-        """
-        Make the axis.
-
-        Parameters:
-        orientation (str): 'bottom' or 'left'.
-        fmt (str): 'e' (default) or 'g', see the class.
-        **kwargs: ``AxisItem`` arguments.
-        """
-        super().__init__(orientation, **kwargs)
-        self.fmt = fmt
-
-    def logTickValues(self, minVal, maxVal, size, stdTicks):
-        """
-        Return the ticks of a log axis: the decades in view, no ticks in
-        between (the labels would overlap).
-
-        Parameters:
-        minVal, maxVal (float): the view range, log10 of the values.
-        size (float): axis length in pixels (unused).
-        stdTicks (list): the linear ticks (unused).
-
-        Returns:
-        ticks (list): one level, ``(spacing, [positions])``.
-        """
-        lo, hi = int(np.ceil(minVal)), int(np.floor(maxVal))
-        if hi < lo:
-            lo, hi = int(np.floor(minVal)), int(np.ceil(maxVal))
-        return [(1.0, [float(v) for v in range(lo, hi + 1)])]
-
-    def logTickStrings(self, values, scale, spacing):
-        """
-        Return the tick labels of a log axis.
-
-        Parameters:
-        values (list of float): tick positions, log10 of the values.
-        scale (float): unused.
-        spacing (float): unused.
-
-        Returns:
-        strings (list of str): the labels.
-        """
-        return [f'{10. ** v:.0e}' if self.fmt == 'e' else f'{10. ** v:g}'
-                for v in values]
 
 
 def valid_frequencies(result, f_reduced):

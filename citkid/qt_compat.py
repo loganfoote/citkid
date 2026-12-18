@@ -1245,6 +1245,66 @@ class PlainAxisItem(_pg.AxisItem):
         return [f'{v:.{places}f}' for v in vals]
 
 
+class LogAxisItem(_pg.AxisItem):
+    """
+    Axis of a log-scaled plot with one tick per decade and plain labels:
+    1e-16, 1e-15, ... (or 1, 10, 100 for frequencies), never pyqtgraph's
+    SI-prefix scaling of the label ("(x1e-15)").
+
+    Use it for a log axis of a spectral density or a power, e.g.
+    ``pg.PlotWidget(axisItems = {'left': LogAxisItem('left')})``.
+
+    Attributes:
+    fmt (str): 'e' for 1e-16 style labels, 'g' for 1, 10, 100.
+    """
+
+    def __init__(self, orientation, fmt = 'e', **kwargs):
+        """
+        Make the axis.
+
+        Parameters:
+        orientation (str): 'left', 'right', 'top', or 'bottom'.
+        fmt (str): 'e' (default) or 'g', see the class.
+        **kwargs: ``pg.AxisItem`` arguments.
+        """
+        super().__init__(orientation, **kwargs)
+        self.fmt = fmt
+        self.enableAutoSIPrefix(False)
+
+    def logTickValues(self, minVal, maxVal, size, stdTicks):
+        """
+        Return the ticks of the log axis: the decades in view, no ticks
+        in between (the labels would overlap).
+
+        Parameters:
+        minVal, maxVal (float): the view range, log10 of the values.
+        size (float): axis length in pixels (unused).
+        stdTicks (list): the linear ticks (unused).
+
+        Returns:
+        ticks (list): one level, ``(spacing, [positions])``.
+        """
+        lo, hi = int(_math.ceil(minVal)), int(_math.floor(maxVal))
+        if hi < lo:
+            lo, hi = int(_math.floor(minVal)), int(_math.ceil(maxVal))
+        return [(1.0, [float(v) for v in range(lo, hi + 1)])]
+
+    def logTickStrings(self, values, scale, spacing):
+        """
+        Return the tick labels of the log axis.
+
+        Parameters:
+        values (list of float): tick positions, log10 of the values.
+        scale (float): unused.
+        spacing (float): unused.
+
+        Returns:
+        strings (list of str): the labels.
+        """
+        return [f'{10. ** v:.0e}' if self.fmt == 'e' else f'{10. ** v:g}'
+                for v in values]
+
+
 def format_sci(value, digits):
     """
     Format a number in short scientific notation: 1.2e5, 3e-5, 0.

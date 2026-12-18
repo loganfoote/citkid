@@ -14,8 +14,8 @@ from pyqtgraph.Qt import QtCore, QtWidgets
 from .. import daq_layout as dl
 from ..qt_compat import Qt, add_help
 from ..qt_compat import (
-    delete_on_close, fit_window_to_screen, freeze_heights, get_qapp,
-    run_responsive, widget_font_stylesheet)
+    LogAxisItem, delete_on_close, fit_window_to_screen, freeze_heights,
+    get_qapp, run_responsive, widget_font_stylesheet)
 from .stream_gui import MODES, load_run_view, plot_view
 
 
@@ -167,7 +167,9 @@ class TimestreamViewer(QtWidgets.QMainWindow):
         self.iq_plot.setAspectLocked(True)
         self.iq_plot.setLabel('bottom', 'I')
         self.iq_plot.setLabel('left', 'Q')
-        self.psd_plot = pg.PlotWidget()
+        self.psd_plot = pg.PlotWidget(
+            axisItems = {'bottom': LogAxisItem('bottom', fmt = 'g'),
+                         'left': LogAxisItem('left')})
         self.psd_plot.setLogMode(x = True, y = True)
         self.psd_plot.setLabel('bottom', 'Frequency (Hz)')
         self.psd_plot.addLegend()
