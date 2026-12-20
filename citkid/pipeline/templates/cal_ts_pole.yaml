@@ -1,0 +1,48 @@
+### ----------------------------- ###
+###  pole-inversion calibration   ###
+### ----------------------------- ###
+# Pole-inversion calibration (citkid.xcal.poleinv; analysis_ts_pole.yaml).
+# pole_invert_t gives xt (full inversion: PSDs and pulses), xt_hybrid
+# (hybrid x: lower readout noise on a nonlinear resonator, biased when its
+# dissipation moves), xit (dissipation, Im x), At and thetat (about the
+# model circle, normalised frame). Rows with pole_status 'rejected' are NaN.
+
+CAL_STEPS:
+  1 :
+    task: load_global_data
+  2 :
+    task: load_global_res_data
+    T_STEPS:
+      1:
+        task: load_ft
+      2:
+        task: load_zt
+      3:
+        task: rmv_gain_t
+      4:
+        task: pole_invert_t
+        A_STEPS:
+          1:
+            task: get_sparper
+          2:
+            task: get_sfactor_reduced
+        X_STEPS:
+          1:
+            task: get_sxx
+          2:
+            task: get_sxx_reduced
+        I_STEPS:
+          1:
+            task: get_sxx_imag
+    F_STEPS:
+      1:
+        task: load_sweep_f # must be sorted on axis 1
+      2:
+        task: rmv_gain_f
+      3:
+        task: get_xf
+      4:
+        task: pole_invert_f
+    G_STEPS:
+      1:
+        task: load_sweep_g

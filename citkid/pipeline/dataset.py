@@ -22,6 +22,8 @@ _CAL_YAML_ALIASES = {
     "iq": "cal_iq.yaml",
     "ts_offres": "cal_ts_offres.yaml",
     "ts_fixed_theta": "cal_ts.yaml",
+    "ts_pole": "cal_ts_pole.yaml",
+    "ts_cal_pole": "cal_ts_cal_pole.yaml",
 }
 
 _PER_ROW_CHUNK_ROWS = 1

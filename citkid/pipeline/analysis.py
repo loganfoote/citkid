@@ -20,6 +20,7 @@ _ANALYSIS_YAML_ALIASES = {
     "ts": "analysis_ts.yaml",
     "ts_offres": "analysis_ts_offres.yaml",
     "ts_fixed_theta": "analysis_ts_fixed_theta.yaml",
+    "ts_pole": "analysis_ts_pole.yaml",
 }
 
 _MASK_SHAPE_SOURCES = {
@@ -215,7 +216,8 @@ class AnalysisRunner:
                     row_iter.set_description(f"Executing row: {int(row)}")
                 for step_dict in path_steps:
                     step = step_dict["task"]
-                    params = step_dict.get("params", {})
+                    # the YAML's parameters, with param_overrides
+                    params = self._get_yaml_params(step)
                     if step.func_type in ("global", "global-res"):
                         if step.name in executed_global_steps:
                             continue
@@ -258,7 +260,8 @@ class AnalysisRunner:
                 path_iter.set_description(
                     f"Executing step: {step_dict['task'].name}")
             step = step_dict["task"]
-            params = step_dict.get("params", {})
+            # the YAML's parameters, with param_overrides
+            params = self._get_yaml_params(step)
             if step.func_type in ("global", "global-res"):
                 step_data_idx = None
             else:
@@ -817,7 +820,7 @@ class AnalysisRunner:
                 continue
             if not self._global_step_would_overwrite(
                 step,
-                step_dict.get("params", {}),
+                self._get_yaml_params(step),
                 *self._resolve_step_scope(step),
             ):
                 continue

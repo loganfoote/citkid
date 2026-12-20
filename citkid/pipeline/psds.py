@@ -5,10 +5,11 @@ removal: the multi-tone bookkeeping around ``signal.psd``,
 6c_psds.py.
 
 A timestream is one tone set of one run (``ts{n}``) over the whole run,
-with a stream calibration (``ts_cal{c}``, made by 5_calibrate_streams.py)
-that covers its tone set; ``list_timestreams`` lists every such pair over
-every calibration in the store, so each chosen timestream can use a
-different calibration. Its x comes from the raw streams in memory
+with a stream calibration (``ts_cal{c}``, made by 5a_calibrate_streams.py
+or 5b_calibrate_streams_pole.py) that covers its tone set;
+``list_timestreams`` lists every such pair over every calibration in the
+store, so each chosen timestream can use a different calibration. Its x
+comes from the raw streams in memory
 (``stream_sources.apply_stream_calibration``), one tone write at a time
 (the tones streamed together, over which the common modes are taken), and
 only reduced results are saved (``save_timestream``). Per write:
@@ -38,7 +39,9 @@ from ..signal.basic_filt import decimate
 from ..parallel import resolve_workers
 from ..zarr_util import to_jsonable
 from . import photon_finder as pf
-from .stream_sources import apply_stream_calibration, open_calibration
+from .stream_sources import (
+    apply_stream_calibration, has_output, open_calibration
+)
 
 # Group prefix of the results at the store root
 PREFIX = 'ts_psd'
@@ -82,7 +85,7 @@ def describe_timestreams(timestreams):
             f"{t['tone_set']}, {n * t['dt']:.4g} s at {1 / t['dt']:.4g} Hz, "
             f"{len(t['rows'])} tones, {t['cal']}/{t['dataset']}")
     if len(lines) == 1:
-        lines.append('  none (run 5_calibrate_streams.py first)')
+        lines.append('  none (run 5a_calibrate_streams.py or 5b_calibrate_streams_pole.py first)')
     return '\n'.join(lines)
 
 def select_timestreams(timestreams, choice, calibration = None,
@@ -614,7 +617,11 @@ def analyze_timestream(
         the loop, r theta) and ``sper_binned`` (perpendicular, A), in normalized
         units squared per Hz, and ``sfactor_reduced`` (10 log10 of their
         ratio at ``f_reduced``, dB), and with ``cn_remove``:
-        ``sxx_reduced_cn``, ``sxx_binned_cn``,
+        ``sxx_reduced_cn``, ``sxx_binned_cn``; when the calibration gives
+        the dissipation quadrature ``xit`` (pole inversion,
+        5b_calibrate_streams_pole.py), its spectra ``sxx_imag_reduced``
+        and ``sxx_imag_binned`` ("Im Sxx", same units as Sxx; deglitched
+        with 'peaks' like x, raw otherwise, no common-mode removal);
         ``glitch_idxs`` (per tone: the glitch samples found with
         ``deglitch`` = 'peaks', else empty),
         ``cn_weights`` ((ntones, n_comp), NaN-padded), ``writes`` (list
@@ -661,6 +668,11 @@ def analyze_timestream(
         out.update(sxx_reduced_cn = np.full((n, nf), np.nan),
                    sxx_binned_cn = None,
                    cn_weights = np.full((n, k_max), np.nan))
+    # Im Sxx when the calibration gives the dissipation quadrature
+    has_xi = has_output(DS, 'xit')
+    if has_xi:
+        out.update(sxx_imag_reduced = np.full((n, nf), np.nan),
+                   sxx_imag_binned = None)
     if keep_x:
         out['x'] = {}
     bins = dict(nbins = int(s['nbins']), fmin = fmin)
@@ -673,7 +685,7 @@ def analyze_timestream(
         # About 4 float64 arrays of the write's timestreams at the peak
         # (the calibration's three outputs plus a stream chunk, or the
         # common-mode removal's working copies)
-        need = 4 * len(rows) * T * 8
+        need = (5 if has_xi else 4) * len(rows) * T * 8
         if need > float(s['memory_gb']) * 1e9:
             raise MemoryError(
                 f"{ts['run']} write {name}: {len(rows)} tones of {T} "
@@ -696,9 +708,11 @@ def analyze_timestream(
                                 f_reduced, valid, bins, lowpass_hz,
                                 order, highpass)
             continue
-        cal = apply_stream_calibration(DS, root, ts['source'], rows = rows,
-                                       outputs = ('xt', 'thetat', 'At'))
+        cal = apply_stream_calibration(
+            DS, root, ts['source'], rows = rows,
+            outputs = ('xt', 'thetat', 'At') + (('xit',) if has_xi else ()))
         x = cal['xt']
+        xi = cal.get('xit')
         ok = np.isfinite(x).all(axis = 1)
         # The loop components: r theta parallel to the loop, A
         # perpendicular to it (no
@@ -716,6 +730,8 @@ def analyze_timestream(
                 reason = exclude.get(int(ts['res_idxs'][i]))
                 if reason is not None:
                     x[k] = par[k] = perp[k] = np.nan
+                    if xi is not None:
+                        xi[k] = np.nan
                     out['status'][i] = f'marked bad: {reason}'
         fb, sb, sr_par = psd_rows(par, dt, f_reduced, valid, nw, **bins)
         _fill(out, 'spar_binned', idx, fb, sb, n)
@@ -734,6 +750,11 @@ def analyze_timestream(
             out['n_glitches'][idx], out['glitch_frac'][idx] = ng, fr
             for i, g in zip(idx, found):
                 out['glitch_idxs'][i] = g
+            if xi is not None:
+                # the same samples out of the dissipation quadrature
+                for k, g in enumerate(found):
+                    if len(g) and np.isfinite(xi[k]).all():
+                        xi[k] = _replace(xi[k], g, pre, post)[0]
         elif s['deglitch'] == 'photons':
             x, ng, fr = deglitch_photons(
                 x, dt, ts['res_idxs'][idx], filters, photon_settings,
@@ -743,6 +764,11 @@ def analyze_timestream(
         fb, sb, sr = psd_rows(x, dt, f_reduced, valid, nw, **bins)
         _fill(out, 'sxx_binned', idx, fb, sb, n)
         out['sxx_reduced'][idx] = sr
+        if xi is not None:
+            fb, sb, sr = psd_rows(xi, dt, f_reduced, valid, nw, **bins)
+            _fill(out, 'sxx_imag_binned', idx, fb, sb, n)
+            out['sxx_imag_reduced'][idx] = sr
+            del xi
         if not s['cn_remove']:
             if keep_x:
                 out['x'][w] = x
@@ -751,7 +777,8 @@ def analyze_timestream(
             continue
         _remove_write_modes(out, x, w, name, rows, idx, dt, s, f_reduced,
                             valid, bins, lowpass_hz, order, highpass)
-    for key in ('sxx_binned', 'sxx_binned_cn', 'spar_binned', 'sper_binned'):
+    for key in ('sxx_binned', 'sxx_binned_cn', 'spar_binned', 'sper_binned',
+                'sxx_imag_binned'):
         if key in out and out[key] is None:
             out[key] = np.zeros((n, 0))
     return out
@@ -782,9 +809,11 @@ def _reuse_write(out, reuse, w, idx, ts, exclude, n):
         raise ValueError(f'the earlier result keeps no timestreams for '
                          f'write {w}: compute it with keep_x')
     x = kept.pop(w)
-    for key in RAW_KEYS:
+    imag = ('sxx_imag_reduced',) if 'sxx_imag_reduced' in out and \
+        'sxx_imag_reduced' in reuse else ()
+    for key in RAW_KEYS + imag:
         out[key][idx] = reuse[key][idx]
-    for key in RAW_BINNED:
+    for key in RAW_BINNED + (('sxx_imag_binned',) if imag else ()):
         _fill(out, key, idx, reuse['f_binned'], reuse[key][idx], n)
     for i in idx:
         out['glitch_idxs'][i] = reuse['glitch_idxs'][i]
@@ -795,7 +824,9 @@ def _reuse_write(out, reuse, w, idx, ts, exclude, n):
                     not str(out['status'][i]).startswith('marked bad'):
                 x[k] = np.nan
                 out['status'][i] = f'marked bad: {reason}'
-                for key in ('sxx_reduced', 'sfactor_reduced') + RAW_BINNED:
+                for key in (('sxx_reduced', 'sfactor_reduced') + RAW_BINNED
+                            + imag + (('sxx_imag_binned',) if imag
+                                      else ())):
                     out[key][i] = np.nan
     return x
 
@@ -931,6 +962,10 @@ def save_timestream(grp, ts, result, settings, bad = None, limits = None):
     for key in ('n_glitches', 'glitch_frac', 'sxx_reduced', 'sxx_binned',
                 'spar_binned', 'sper_binned', 'sfactor_reduced'):
         dl.write_array(grp, key, result[key])
+    # Im Sxx: only with a calibration that gives the dissipation quadrature
+    for key in ('sxx_imag_reduced', 'sxx_imag_binned'):
+        if key in result:
+            dl.write_array(grp, key, result[key])
     if not settings['cn_remove']:
         return
     for key in ('sxx_reduced_cn', 'sxx_binned_cn', 'cn_weights'):

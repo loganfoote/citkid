@@ -9,7 +9,7 @@ the names to powers (``select_points``). Points may share a calibration
 sweep. The analysis:
 
 1. ``calibrate_points``: each point's timestream calibration (the
-   steps of 5_calibrate_streams.py, one DataSet per sweep) and IQ fit, in
+   steps of 5a_calibrate_streams.py, one DataSet per sweep) and IQ fit, in
    one stream calibration.
 2. ``psd_points``: each timestream's spectra as 6c computes them, with
    peak removal and common-mode removal, saved as a PSD set; the glitch
@@ -171,7 +171,7 @@ def describe_points(points):
 def calibrate_points(root, cal, points, f_avg = 1, verbose = True):
     """
     Calibrate the points' timestreams (the steps of
-    5_calibrate_streams.py, one DataSet per
+    5a_calibrate_streams.py, one DataSet per
     calibration sweep, in ``cal``) and fit each sweep's resonances
     (``fit_iq``), skipping what is saved already.
 

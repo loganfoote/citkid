@@ -222,7 +222,7 @@ def test_vna_view_script(monkeypatch, tmp_path):
     '1_vna_sweep.py', '2_find_resonances.py', '3_tune.py',
     '3_tune_gui.py',
     '4a_stream.py', '4b_stream_batch.py',
-    '5_calibrate_streams.py', '6a_find_photons.py', '6b_hee.py',
+    '5a_calibrate_streams.py', '6a_find_photons.py', '6b_hee.py',
     '6e_nep_photons.py',
     '6c_psds.py',
     'archive_store.py',
@@ -868,7 +868,7 @@ def test_archive_store_script(tmp_path, capsys):
     assert m.main(m.parse_args(argv + ['--zip', str(other)])) == str(other)
 
 
-def test_05_calibrate_streams(tmp_path, monkeypatch, capsys):
+def test_05a_calibrate_streams(tmp_path, monkeypatch, capsys):
     """
     List the runs, calibrate a choice of streams in batch (two decimation
     stages: two DataSets), continue in the same cal group, start a new one
@@ -893,7 +893,7 @@ def test_05_calibrate_streams(tmp_path, monkeypatch, capsys):
         return tune
 
     asyncio.run(take())
-    m = load_script('5_calibrate_streams.py')
+    m = load_script('5a_calibrate_streams.py')
     argv = ['--store', str(tmp_path / 's.zarr'), '--no-gui']
     monkeypatch.setattr(m, 'CALIBRATE', [])
     assert m.main(m.parse_args(argv)) is None
@@ -988,6 +988,121 @@ def test_05_calibrate_streams(tmp_path, monkeypatch, capsys):
         AnalysisRunner(ds['set0'], analysis_yaml_path = 'ts'),
         dl.open_store(tmp_path / 's.zarr', mode = 'a')[f'ts_cal{c}/set0'])
            ) == 0
+
+
+def test_05b_calibrate_streams_pole(tmp_path, monkeypatch, capsys):
+    """
+    Calibrate streams with the pole-inversion calibration in batch: every
+    row fit, the group marked as 'pole' (5a starts its own group for the
+    same choice), the DataSets reopened with their template by
+    open_calibration, and the stream applied (xt, xt_bare, xit).
+    """
+    from citkid.crs.procedures import stream_tone_sets
+    from citkid.pipeline.stream_sources import (
+        apply_stream_calibration, open_calibration
+    )
+    from citkid.xcal import poleinv
+    from ..crs.test_streaming import make_crs, make_tuning
+    crs = make_crs()
+
+    async def take():
+        """
+        Take a stage-6 run.
+
+        Returns:
+        tune (zarr.Group): the tuning.
+        """
+        await crs.attach()
+        _, tune = make_tuning(tmp_path, crs)
+        await stream_tone_sets(crs, tune, 'dark6', 1., 6, npoints_fine = 200,
+                               npoints_gain = 20, verbose = False)
+        return tune
+
+    asyncio.run(take())
+    m = load_script('5b_calibrate_streams_pole.py')
+    argv = ['--store', str(tmp_path / 's.zarr'), '--no-gui']
+    sel = [dict(name = 'dark6', chunks = 1)]
+    monkeypatch.setattr(m, 'CALIBRATE', sel)
+    ds = m.main(m.parse_args(argv))
+    out = capsys.readouterr().out
+    assert 'rows:' in out
+    root = dl.open_store(tmp_path / 's.zarr')
+    assert root['ts_cal0'].attrs['method'] == 'pole'
+    names = [n for n in ds if not n.endswith('_caltones')]
+    for name in names:
+        d = ds[name]
+        assert root[f'ts_cal0/{name}'].attrs['cal_yaml'] == 'ts_cal_pole'
+        assert d.saved_row_mask('pole_status').all()
+        res = np.asarray(d.pole_res[0], float)
+        assert res.shape == (poleinv.NMAX, len(poleinv.RES_COLS))
+        # every row's tones went to the fit
+        assert len(np.asarray(d.pole_tones)) == len(d.res_idxs[:])
+    # Reopened with the stored template, and applied to the stream
+    datasets = open_calibration(root, 'ts_cal0')
+    name = names[0]
+    DS = datasets[name]['DS']
+    status = np.asarray(DS.pole_status[:], int)
+    good = [int(r) for r in np.flatnonzero(
+        status != poleinv.STATUS.index('rejected'))]
+    assert good
+    from citkid.daq_layout import select_streams
+    source = select_streams(root, name = 'dark6')[0][0]
+    cal = apply_stream_calibration(DS, root, source, rows = good[:2],
+                                   outputs = ('xt', 'xt_hybrid', 'xit',
+                                              'At', 'thetat'))
+    for key in ('xt', 'xt_hybrid', 'xit', 'At', 'thetat'):
+        assert np.isfinite(cal[key]).all(), key
+    # Pulse heights come from the full inversion
+    from citkid.pipeline.stream_sources import pulse_output
+    assert pulse_output(DS) == 'xt'
+    # Continuing: the same group; 5a makes its own for the same choice
+    m.main(m.parse_args(argv))
+    assert dl.list_indices(dl.open_store(tmp_path / 's.zarr'),
+                           'ts_cal') == [0]
+    m5a = load_script('5a_calibrate_streams.py')
+    monkeypatch.setattr(m5a, 'CALIBRATE', sel)
+    m5a.main(m5a.parse_args(argv))
+    root = dl.open_store(tmp_path / 's.zarr')
+    assert dl.list_indices(root, 'ts_cal') == [0, 1]
+    assert root['ts_cal1'].attrs['method'] == 'theta'
+    with pytest.raises(ValueError, match = 'pole'):
+        m5a.main(m5a.parse_args(argv + ['--cal', '0']))
+    # Compressed readout: still the pole inversion, in a group marked
+    # compressed, whose inventory carries the warning
+    m.main(m.parse_args(argv + ['--compressed', '--new']))
+    assert 'COMPRESSED' in capsys.readouterr().out
+    root = dl.open_store(tmp_path / 's.zarr')
+    assert dl.list_indices(root, 'ts_cal') == [0, 1, 2]
+    g = root['ts_cal2']
+    assert g.attrs['method'] == 'pole' and g.attrs['compressed'] is True
+    assert g[names[0]].attrs['cal_yaml'] == 'ts_cal_pole'
+    from citkid.pipeline import site
+    inv = site.inventory(root)
+    by = {c['path']: c for c in inv['calibrations']}
+    assert by['ts_cal0']['warning'] == ''
+    assert by['ts_cal1']['warning'] == site.CAL_5A_WARNING
+    assert by['ts_cal2']['warning'] == site.CAL_COMPRESSED_WARNING
+    # Im Sxx: the spectra of a pole calibration's timestream have it (from
+    # xit), with the same reduced frequencies as Sxx
+    from citkid.pipeline import psds
+    m6 = load_script('6c_psds.py')
+    settings = m6.analysis_settings(m6.parse_args(['--store',
+                                                   str(tmp_path / 's.zarr'),
+                                                   '--no-gui']))
+    timestreams, cal_ds = psds.list_timestreams(root)
+    ts = next(t for t in timestreams if t['cal'] == 'ts_cal0'
+              and t['dataset'] == name)
+    DS = cal_ds[ts['cal']][ts['dataset']]['DS']
+    f_reduced = psds.union_freqs([ts], settings['fmin_mult'],
+                                 settings['fmax_div'])
+    res = psds.analyze_timestream(root, ts, DS, f_reduced,
+                                  dict(settings, cn_remove = False))
+    # every row not rejected is calibrated (5b has no poly_x)
+    assert ts['n_uncalibrated'] == len(status) - len(good)
+    assert len(ts['rows']) == len(good)
+    assert res['sxx_imag_reduced'].shape == res['sxx_reduced'].shape
+    assert res['sxx_imag_binned'].shape == res['sxx_binned'].shape
+    assert np.isfinite(res['sxx_imag_binned']).any(axis = 1).all()
 
 
 def test_03_tune_keep_stronger(tmp_path, monkeypatch):
@@ -1150,7 +1265,7 @@ def photon_store(tmp_path_factory):
         await stream_tone_sets(crs, tune, 'dark0b', 1.5, 0, **kw)
 
     asyncio.run(take())
-    m5 = load_script('5_calibrate_streams.py')
+    m5 = load_script('5a_calibrate_streams.py')
     m5.CALIBRATE = [dict(name = 'dark0'), dict(name = 'dark0b')]
     m5.main(m5.parse_args(['--store', str(tmp / 's.zarr'), '--no-gui']))
     return tmp / 's.zarr', crs.pulse_log
@@ -2873,7 +2988,7 @@ def test_05_window_saves_global_prerequisites(tmp_path, monkeypatch, capsys):
                                npoints_gain = 20, verbose = False)
 
     asyncio.run(take())
-    m = load_script('5_calibrate_streams.py')
+    m = load_script('5a_calibrate_streams.py')
     argv = ['--store', str(tmp_path / 's.zarr')]
     monkeypatch.setattr(m, 'CALIBRATE', [dict(name = 'dark6')])
     app = get_qapp('t')

@@ -1,7 +1,8 @@
 import numpy as np
 
 from .framework import plStep
-from ..xcal import gain, circle, xcal 
+from ..xcal import gain, circle, xcal
+from ..xcal import poleinv
 from ..res import fitter as res_fitter
 from ..signal import psd
 from ..xcal import reduced_params
@@ -137,10 +138,29 @@ default_cal_steps =\
    ('get_sfactor_reduced',
     _dict_outputs_in_freq_order(
         reduced_params.get_sfactor_reduced_default_freqs, 'sfactor'),
-    ['f_sparper', 'spar', 'sper'], 
+    ['f_sparper', 'spar', 'sper'],
     reduced_params.default_freq_keys('sfactor'),
-    'per-row')
-  
+    'per-row'),
+
+ # Pole-inversion calibration (xcal.poleinv; templates *_pole.yaml): every
+ # calibrated quantity from the fit_pole model. xt is the full inversion
+ # (unbiased: PSDs and pulses), xt_hybrid the hybrid x (lower readout noise
+ # on a nonlinear resonator, biased when its dissipation moves), xit the
+ # dissipation quadrature (Im x, same units as x); At and thetat are about
+ # the model circle (normalised frame, off-resonance = 1). pole_corr is the
+ # lineshape correction (poleinv.fit_correction).
+ ('pole_invert_t', poleinv.pole_invert_row,
+  ['ft', 'zt_rmv', 'pole_res', 'pole_bg', 'pole_target', 'pole_status',
+   'theta_phase_offset', 'pole_corr'],
+  ['xt', 'xt_hybrid', 'xit', 'At', 'thetat'], 'per-row'),
+
+ ('pole_invert_f', poleinv.pole_invert_f,
+  ['ff', 'zf_rmv', 'pole_res', 'pole_bg', 'pole_target', 'ft', 'pole_corr'],
+  ['xf_pole', 'zf_pole'], 'per-row'),
+
+ ('get_sxx_imag', lambda x, dt: psd.get_psd(x, dt, return_freqs = True),
+  ['xit', 'dt'],
+  ['f_sxx_imag', 'sxx_imag'], 'per-row'),
 )
 
 ############################ Default analysis steps ############################
@@ -181,8 +201,23 @@ default_analysis_steps =\
   ['thetaf', 'xcal_theta_min_offset', 'xcal_theta_max_offset'],
   ['xcal_mask'], 'per-row'),
 
- ('fit_iq', _fit_iq_step, 
+ ('fit_iq', _fit_iq_step,
   ['ff', 'zf_rmv', 'iq_mask'], ['iq_p0', 'iq_popt', 'iq_nrmse'], 'per-row'),
+
+ # Pole-inversion calibration (analysis_ts_pole.yaml)
+ ('get_pole_tones', poleinv.tones_step,
+  ['pole_tones_given', 'pole_tones_ts_given'],
+  ['pole_tones', 'pole_tones_ts'], 'global'),
+
+ ('fit_pole', poleinv.fit_pole_step,
+  ['ff', 'zf_rmv', 'ft', 'fres', 'fres_all', 'pole_tones', 'pole_tones_ts',
+   'pole_decision', 'pole_max_extra'],
+  ['pole_res', 'pole_bg', 'pole_target', 'pole_status', 'pole_flags',
+   'pole_info', 'circ_radius', 'pole_corr'], 'per-row'),
+
+ ('get_pole_theta_offset', poleinv.pole_theta_offset,
+  ['ft', 'pole_res', 'pole_bg', 'pole_target'],
+  ['theta_phase_offset'], 'per-row'),
 )
 
 ############################## Convert to plSteps ##############################

@@ -1,11 +1,12 @@
 """
-05: calibrate timestreams (gain, IQ circle, x), first in a window, then
-in batch, into ts_cal{c}. With CALIBRATE empty, lists the runs. No CRS
-needed.
+05a: calibrate timestreams (gain, IQ circle, x(theta) polynomial), first in
+a window, then in batch, into ts_cal{c}. With CALIBRATE empty, lists the
+runs. No CRS needed. 5b_calibrate_streams_pole.py is the alternative
+(pole-inversion calibration); later steps work with either.
 
 Usage:
-    python 5_calibrate_streams.py --device deviceA
-    python 5_calibrate_streams.py --device deviceA --no-gui
+    python 5a_calibrate_streams.py --device deviceA
+    python 5a_calibrate_streams.py --device deviceA --no-gui
 """
 import argparse
 import re
@@ -102,10 +103,11 @@ def store_path(args):
     return dl.store_path(args.data_dir, args.cooldown, args.device,
                          args.suffix)
 
-def cal_group(root, selection, new, notes = None, which = None):
+def cal_group(root, selection, new, notes = None, which = None,
+              method = 'theta'):
     """
     Return the ts_cal group for a choice of streams: the one named, the
-    latest one made with the same choice, or a new one.
+    latest one made with the same choice (and method), or a new one.
 
     Parameters:
     root (zarr.Group): the store root.
@@ -117,13 +119,17 @@ def cal_group(root, selection, new, notes = None, which = None):
         which must have been made with ``selection``; a name no
         calibration has starts a new one with it. Default None: the
         latest made with ``selection``, else a new one without a name.
+    method (str): the calibration method, recorded on a new group
+        (attribute ``method``): 'theta' (default, this script) or 'pole'
+        (5b_calibrate_streams_pole.py). A group is only continued by the
+        same method (groups without the attribute are 'theta').
 
     Returns:
     cal (zarr.Group): the group.
 
     Raises:
     ValueError: if ``which`` is an index with ``new`` or of no group,
-        or names a group made with another choice of streams.
+        or names a group made with another choice of streams or method.
     """
     selection = to_jsonable(list(selection))
     idxs = dl.list_indices(root, 'ts_cal')
@@ -140,6 +146,11 @@ def cal_group(root, selection, new, notes = None, which = None):
                     f'{cal.path} ({dl.calibration_name(cal)!r}) was made '
                     'with another choice of streams: CALIBRATE = '
                     f"{cal.attrs.get('selection')}")
+            if cal.attrs.get('method', 'theta') != method:
+                raise ValueError(
+                    f"{cal.path} was made with the "
+                    f"{cal.attrs.get('method', 'theta')!r} calibration, not "
+                    f'{method!r}: start a new one (--new)')
             print(f'Continuing {cal.path} ({dl.calibration_name(cal)!r})')
             return cal
         if is_index:
@@ -148,11 +159,12 @@ def cal_group(root, selection, new, notes = None, which = None):
         name = str(which).strip()
     elif idxs and not new:
         last = root[dl.set_name(idxs[-1], 'ts_cal')]
-        if last.attrs.get('selection') == selection:
+        if last.attrs.get('selection') == selection and \
+                last.attrs.get('method', 'theta') == method:
             print(f'Continuing {last.path} '
                   f'({dl.calibration_name(last)!r})')
             return last
-    attrs = dict(selection = selection)
+    attrs = dict(selection = selection, method = method)
     if name is not None:
         attrs['name'] = name
     cal, _ = dl.new_indexed_group(root, 'ts_cal', 'analysis',

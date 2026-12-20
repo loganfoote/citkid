@@ -19,6 +19,8 @@ Built-in panels:
 - ``circ.CircleFitPanel``: handles *fit_iq_circle* + *get_idx_t* +
   *get_theta_phase_offset*.
 - ``xcal.XCalPanel``: handles *get_xcal_mask* + *fit_x_theta*.
+- ``pole.PoleFitPanel``: handles *fit_pole* + *get_pole_theta_offset*
+  (pole-inversion calibration review).
 
 Pipeline-specific launchers:
 - ``iq_analysis.run_iq_analysis``: one-liner for the IQ analysis YAML
@@ -27,6 +29,8 @@ Pipeline-specific launchers:
   pipeline.
 - ``iq_ts_analysis.run_iq_ts_analysis``: the ts_analysis panels followed by
   the IQ fit panel.
+- ``pole.run_pole_review``: the pole-inversion calibration, flagged rows
+  first (5b_calibrate_streams_pole.py).
 """
 
 # Core framework — always imported
@@ -44,6 +48,7 @@ from . import gain      # noqa: F401
 from . import fit_iq    # noqa: F401
 from . import circ      # noqa: F401
 from . import xcal      # noqa: F401
+from . import pole      # noqa: F401
 
 from .iq_series import IQSeriesWindow, SeriesValues, SeriesXYFit
 
@@ -51,6 +56,7 @@ from .iq_series import IQSeriesWindow, SeriesValues, SeriesXYFit
 from .iq_analysis import run_iq_analysis  # noqa: F401
 from .ts_analysis import run_ts_analysis  # noqa: F401
 from .iq_ts_analysis import run_iq_ts_analysis  # noqa: F401
+from .pole import run_pole_review  # noqa: F401
 from .gain_only_analysis import run_gain_only_analysis  # noqa: F401
 from .iq_series import run_iq_series  # noqa: F401
 from .ts_series import TSSeriesWindow, run_ts_series  # noqa: F401
@@ -73,6 +79,7 @@ __all__ = [
     "run_gain_only_analysis",
     "run_ts_analysis",
     "run_iq_ts_analysis",
+    "run_pole_review",
     "run_iq_series",
     "run_ts_series",
     "IQSeriesWindow",

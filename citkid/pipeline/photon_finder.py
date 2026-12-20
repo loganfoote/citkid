@@ -1,6 +1,7 @@
 """
 Find photons in raw timestreams with a stream calibration (``ts_cal{c}``,
-made by 5_calibrate_streams.py): the multi-tone bookkeeping around
+made by 5a_calibrate_streams.py or 5b_calibrate_streams_pole.py; with the
+latter, xt is the full inversion; older 5b stores keep it as ``xt_bare``): the multi-tone bookkeeping around
 ``signal.photons``.
 
 A timestream here is one tone set of one run (``ts{n}``), over the whole
@@ -42,7 +43,8 @@ from tqdm.auto import tqdm
 from .. import daq_layout as dl
 from ..parallel import map_in_pool, resolve_workers, worker_pool
 from ..signal import photons as ph
-from .stream_sources import apply_stream_calibration
+from .stream_sources import apply_stream_calibration, has_output, \
+    pulse_output
 
 # What a run takes from a previous result (``load_reference``)
 REUSE_OPTIONS = ('settings', 'filter')
@@ -110,9 +112,10 @@ def list_timestreams(root, datasets):
 def calibrated_rows(DS):
     """
     Return the rows of a stream DataSet whose x calibration succeeded
-    (``poly_x`` saved and finite), so that uncalibrated tones are left
-    out of the analyses rather than listed as failed. Rows whose
-    calibration failed without saving anything count as uncalibrated.
+    (5a: ``poly_x`` saved and finite; pole inversion, 5b: ``pole_status``
+    saved and not rejected), so that uncalibrated tones are left out of
+    the analyses rather than listed as failed. Rows whose calibration
+    failed without saving anything count as uncalibrated.
 
     Parameters:
     DS (DataSet): the DataSet, calibrated.
@@ -121,6 +124,8 @@ def calibrated_rows(DS):
     rows (np.array, int): the calibrated rows.
     """
     n = len(np.asarray(DS.res_idxs[:]))
+    if has_output(DS, 'xit'):
+        return _pole_rows(DS, n)
     try:
         saved = np.asarray(DS.saved_row_mask('poly_x'), dtype = bool)
     except Exception:
@@ -137,6 +142,30 @@ def calibrated_rows(DS):
     ok = np.zeros(n, dtype = bool)
     ok[rows] = np.isfinite(poly.reshape(len(rows), -1)).all(axis = 1)
     return np.flatnonzero(ok)
+
+def _pole_rows(DS, n):
+    """
+    The calibrated rows of a pole-inversion DataSet: ``pole_status``
+    saved and not 'rejected' (flagged rows are calibrated).
+
+    Parameters:
+    DS (DataSet): the DataSet.
+    n (int): its number of rows.
+
+    Returns:
+    rows (np.array, int): the calibrated rows.
+    """
+    from ..xcal import poleinv
+    try:
+        saved = np.asarray(DS.saved_row_mask('pole_status'), dtype = bool)
+        rows = np.flatnonzero(saved)
+        status = np.asarray(DS.pole_status[rows.tolist()], dtype = int) \
+            if len(rows) else np.zeros(0, int)
+    except Exception as exc:
+        warnings.warn(f'pole_status cannot be read ({exc}): no tone is '
+                      'calibrated')
+        return np.zeros(0, dtype = int)
+    return rows[status != poleinv.STATUS.index('rejected')]
 
 def result_name(ts, timestreams):
     """
@@ -552,7 +581,7 @@ def resolve_timestreams(timestreams, choice, calibration = None,
             what = repr(spec.get('name'))
         if not match:
             raise KeyError(f'no run {what} with calibrated streams (see '
-                           'the list; 5_calibrate_streams.py calibrates '
+                           'the list; 5a_calibrate_streams.py calibrates '
                            'a run)')
         if spec.get('tone_sets') is not None:
             keep = [int(s) for s in spec['tone_sets']]
@@ -668,9 +697,12 @@ class TimestreamData:
             fresh = {}
             if need:
                 try:
+                    # the full inversion: xt (xt_bare in older 5b stores)
+                    key = pulse_output(self._DS)
                     x = apply_stream_calibration(self._DS, self._root,
                                                  self._ts['source'],
-                                                 rows = need)['xt']
+                                                 rows = need,
+                                                 outputs = (key,))[key]
                 except Exception as exc:
                     # A tone without a usable calibration is skipped, not
                     # fatal (its result says why)

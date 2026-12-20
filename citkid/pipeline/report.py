@@ -21,6 +21,9 @@ from ..signal.photons import PPM
 POINT_FREQS = (0.1, 1., 10., 100.)
 # The range shown around the mean spectrum: percentiles over the tones
 RANGE = (1., 99.)
+# Binned spectra a PSD group's report reads ('sxx_imag', Im Sxx, only with
+# a pole-inversion calibration)
+SPECTRUM_KINDS = ('sxx', 'sxx_cn', 'spar', 'sper', 'sxx_imag')
 
 ################################################################################
 ################################### Lookups ####################################
@@ -459,7 +462,8 @@ def psd_group_tables(root, grp):
         ``bad``, ``bad_reason``, and at each reduced frequency f:
         ``sxx_<f>``, ``sxx_cn_<f>`` (1/Hz) and ``sfactor_<f>`` (dB).
     spectra (dict): ``f`` (the first timestream's binned frequencies, Hz)
-        and, for each of ``sxx``, ``sxx_cn``, ``spar``, ``sper``, an
+        and, for each of ``sxx``, ``sxx_cn``, ``spar``, ``sper``,
+        ``sxx_imag`` (Im Sxx, pole-inversion calibrations only), an
         (N, nb) array of every tone's binned spectrum interpolated onto
         ``f`` (NaN where a tone has none).
     f_reduced (np.array): the group's reduced frequencies, Hz.
@@ -468,9 +472,13 @@ def psd_group_tables(root, grp):
     names = sorted((n for n in grp.group_keys() if n.startswith('timestream')),
                    key = lambda n: int(n[len('timestream'):]))
     rows, f = [], None
-    spectra = {k: [] for k in ('sxx', 'sxx_cn', 'spar', 'sper')}
     keys = {'sxx': 'sxx_binned', 'sxx_cn': 'sxx_binned_cn',
             'spar': 'spar_binned', 'sper': 'sper_binned'}
+    # sxx_imag: Im Sxx, when a timestream has it (pole-inversion
+    # calibration); NaN for the others
+    if any('sxx_imag_binned' in grp[n] for n in names):
+        keys['sxx_imag'] = 'sxx_imag_binned'
+    spectra = {k: [] for k in keys}
     for name in names:
         t = grp[name]
         n = t['res_idxs'].shape[0]
@@ -525,7 +533,9 @@ def spectra_stats(spectra, keep):
         ``RANGE`` percentiles), NaN where no tone has a value.
     """
     out = dict(f = spectra['f'])
-    for kind in ('sxx', 'sxx_cn', 'spar', 'sper'):
+    for kind in SPECTRUM_KINDS:
+        if kind not in spectra:
+            continue
         s = spectra[kind][keep] if len(spectra[kind]) else np.zeros((0, 0))
         nb = len(spectra['f'])
         mean = np.full(nb, np.nan)
@@ -671,7 +681,7 @@ def plot_psd_group(points, spectra, stats, f_reduced, title = ''):
     after correlated noise removal; on- and off-resonance tones apart),
     then Sxx against resonant frequency at a few frequencies with
     histograms at the side; and the same for the loop components
-    (parallel and perpendicular to the loop: amplitude and dissipation
+    (parallel and perpendicular to the loop: frequency and dissipation
     noise) and the s-factor.
 
     Parameters:
@@ -702,6 +712,11 @@ def plot_psd_group(points, spectra, stats, f_reduced, title = ''):
         _band(ax, f, stats[which], 'sxx', 'C7', 'raw' + tag, style)
         _band(ax, f, stats[which], 'sxx_cn', 'C0',
               'correlated noise removed' + tag, style)
+        # Im Sxx (dissipation quadrature, same units), when the
+        # calibration gives it (pole inversion)
+        if 'sxx_imag_mean' in stats[which]:
+            _band(ax, f, stats[which], 'sxx_imag', 'C3',
+                  'Im Sxx (dissipation)' + tag, style)
     ax.set_xscale('log')
     ax.set_yscale('log')
     ax.set_ylabel('Sxx (1/Hz)')
@@ -727,13 +742,13 @@ def plot_psd_group(points, spectra, stats, f_reduced, title = ''):
             continue
         tag = '' if which == 'on' else ' (off resonance)'
         _band(ax, f, stats[which], 'spar', 'C1',
-              'parallel (dissipation)' + tag, style, db = True)
+              'parallel (frequency)' + tag, style, db = True)
         _band(ax, f, stats[which], 'sper', 'C2',
-              'perpendicular (amplitude)' + tag, style, db = True)
+              'perpendicular (dissipation)' + tag, style, db = True)
     ax.set_xscale('log')
     ax.set_ylabel('PSD (dBc/Hz)')
     ax.set_xlabel('Frequency (Hz)')
-    ax.set_title('Amplitude / dissipation noise')
+    ax.set_title('Loop noise: along (frequency), across (dissipation)')
     ax.grid(True, alpha = 0.3, which = 'both')
     ax.legend(loc = 'upper right', fontsize = 8)
     if freqs and len(on):

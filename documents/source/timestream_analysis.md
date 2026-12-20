@@ -5,7 +5,7 @@ subtitle: "6a_find_photons, 6b_hee, 6c_psds, analysis_template"
 
 # Overview
 
-The analyses of calibrated timestreams (`5_calibrate_streams.py`,
+The analyses of calibrated timestreams (`5a_calibrate_streams.py`,
 in "Tuning and timestreams"). They are independent: run any of
 them, in any order, on the same calibration. Tones marked bad in one
 window stay out of the others (the tone marks, in "Tuning and

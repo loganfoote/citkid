@@ -146,6 +146,31 @@ def test_warning_and_rate_flag_html():
     assert site.rate_flag_html(items[1:]) == ''
 
 
+def test_calibration_warnings_for_5a_and_compression():
+    """Every 5a calibration warns, and so does one marked compressed; a
+    plain pole-inversion one does not; the device page warns when a
+    reported calibration does."""
+    from citkid.pipeline import site
+    assert site.calibration_warning(dict(method = 'pole')) == ''
+    w = site.calibration_warning(dict(method = 'theta'))
+    assert w == site.CAL_5A_WARNING
+    assert site.calibration_warning({}) == w  # old groups: no attribute
+    assert site.calibration_warning(dict(method = 'pole', compressed = True)) \
+        == site.CAL_COMPRESSED_WARNING
+    wc = site.calibration_warning(dict(method = 'theta', compressed = True))
+    assert wc.startswith(site.CAL_COMPRESSED_WARNING) and w in wc
+    dev = site.device_calibration_warning
+    inv = dict(calibrations = [dict(method = 'pole')])
+    assert dev(inv) == ''
+    inv['calibrations'].append(dict(method = 'theta', in_report = False))
+    assert dev(inv) == ''
+    inv['calibrations'].append(dict(method = 'pole', compressed = True))
+    assert 'compressed readout:' in dev(inv) and '5a' not in dev(inv)
+    inv['calibrations'].append(dict(method = 'theta'))
+    assert 'made with 5a, and some' in dev(inv)
+    assert 'made with 5a:' in dev(dict(calibrations = [{}]))
+
+
 def test_readout_tables(tmp_path):
     """
     A measurement's readout is its setup plus the CRS and modules; the

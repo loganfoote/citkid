@@ -9,7 +9,7 @@ A blackbody series: timestreams at several optical powers, taken
 with `4c_ts_series.py` ("Tuning and timestreams") with the points
 named by blackbody temperature, then the NEP of every tone
 (`6d_nep.py`, which calibrates the timestreams and computes their
-spectra itself, in place of `5_calibrate_streams.py` and
+spectra itself, in place of `5a_calibrate_streams.py` and
 `6c_psds.py`).
 
 | Script | What it does | Saves |
@@ -22,7 +22,7 @@ spectra itself, in place of `5_calibrate_streams.py` and
 Takes the points of a sweep (`POINTS`: the point names of 4c, or run
 names, with their incident powers), calibrates each point's timestream
 and fits its resonances
-(the steps of `5_calibrate_streams.py`, one DataSet per calibration sweep), computes the spectra
+(the steps of `5a_calibrate_streams.py`, one DataSet per calibration sweep), computes the spectra
 with peak removal and common-mode removal (as 6c, saved as a PSD set),
 and per tone:
 

@@ -713,6 +713,8 @@ def inventory(root):
                          created = _attr(g, 'created', ''),
                          in_report = dl.in_report(g),
                          notes = _attr(g, 'notes', ''),
+                         method = _attr(g, 'method', 'theta'),
+                         compressed = bool(_attr(g, 'compressed', False)),
                          selection = _attr(g, 'selection', []), sets = sets))
     inv['calibrations'] = cals
     for kind, names in (('photons', pf.list_results(root)),
@@ -819,7 +821,81 @@ def inventory(root):
         path = str(it.get('path') or '').split(', ')[0]
         it['warning'] = _attr(root[path], 'warning', '') \
             if path and path in root else ''
+    for c in inv['calibrations']:
+        c['warning'] = ' '.join(w for w in (c['warning'],
+                                            calibration_warning(c)) if w)
     return dl.to_jsonable(inv)
+
+CAL_5A_WARNING = (
+    'Calibrated with 5a (IQ circle and x(theta) polynomial): x is only '
+    'reliable inside the polynomial\'s fit window, and 5a does not check '
+    'each row; on real sweeps it often needed hand edits. Treat Sxx, pulse '
+    'heights and everything derived from this calibration as possibly '
+    'unreliable.')
+CAL_COMPRESSED_WARNING = (
+    'The readout was marked as compressed. No calibration corrects for '
+    'readout compression, and 5b\'s flags do not see it: in simulation, '
+    '5-15 % compression gave Sxx 10-35 % and photon pulse heights 5-25 % '
+    'wrong. Treat Sxx, pulse heights and everything derived from this '
+    'calibration as possibly unreliable.')
+DEVICE_5A_WARNING = 'Some stream calibrations here were made with 5a'
+DEVICE_COMPRESSED_WARNING = ('some were made with a compressed readout')
+
+def _uncertain(cal):
+    """
+    Why a stream calibration may be unreliable.
+
+    Parameters:
+    cal (dict): an ``inventory`` calibration (``method``, ``compressed``).
+
+    Returns:
+    is_5a (bool): made with 5a (method 'theta', and groups without the
+        attribute).
+    compressed (bool): marked as made with a compressed readout.
+    """
+    return cal.get('method', 'theta') == 'theta', bool(cal.get('compressed'))
+
+def calibration_warning(cal):
+    """
+    Write the warning a stream calibration carries: every 5a calibration
+    gets one, and so does one marked as made with a compressed readout.
+
+    Parameters:
+    cal (dict): an ``inventory`` calibration (``method``, ``compressed``).
+
+    Returns:
+    text (str): the warning, '' if neither.
+    """
+    is_5a, compressed = _uncertain(cal)
+    return ' '.join(w for w, on in ((CAL_COMPRESSED_WARNING, compressed),
+                                    (CAL_5A_WARNING, is_5a)) if on)
+
+def device_calibration_warning(inv):
+    """
+    Write the device page's warning when a reported stream calibration was
+    made with 5a or with a compressed readout.
+
+    Parameters:
+    inv (dict): ``inventory`` output.
+
+    Returns:
+    text (str): the warning, '' if none.
+    """
+    flags = [_uncertain(c) for c in inv.get('calibrations', [])
+             if c.get('in_report', True)]
+    is_5a = any(f[0] for f in flags)
+    compressed = any(f[1] for f in flags)
+    if not (is_5a or compressed):
+        return ''
+    if is_5a and compressed:
+        head = f'{DEVICE_5A_WARNING}, and {DEVICE_COMPRESSED_WARNING}'
+    elif is_5a:
+        head = DEVICE_5A_WARNING
+    else:
+        head = 'Some stream calibrations here were made with a ' \
+            'compressed readout'
+    return head + ': results derived from them may be unreliable (see ' \
+        'Stream calibrations).'
 
 ################################################################################
 ################################### Tuning #####################################
@@ -908,7 +984,7 @@ def plot_tuning_summary(table, title = ''):
 def calibration_tables(root, cal):
     """
     Tabulate the IQ fits of a stream calibration's DataSets, where
-    5_calibrate_streams.py fit them (``FIT_IQ``).
+    5a_calibrate_streams.py fit them (``FIT_IQ``).
 
     Parameters:
     root (zarr.Group): the store root.
@@ -1300,16 +1376,16 @@ def resonator_figure(data, r):
                     spar = 10 * np.log10(t['spar_binned'][i])
                     sper = 10 * np.log10(t['sper_binned'][i])
                 ax_l.semilogx(fb, spar, lw = 1, color = color,
-                              label = label + ' parallel (dissipation)')
+                              label = label + ' parallel (frequency)')
                 ax_l.semilogx(fb, sper, lw = 1, ls = '--', color = color,
-                              label = label + ' perpendicular (amplitude)')
+                              label = label + ' perpendicular (dissipation)')
                 drawn_l = True
     ax_s.set_xlabel('Frequency (Hz)')
     ax_s.set_ylabel('Sxx (1/Hz)')
     ax_s.set_title('Noise' if drawn_s else 'no noise spectra', fontsize = 9)
     ax_l.set_xlabel('Frequency (Hz)')
     ax_l.set_ylabel('PSD (dBc/Hz)')
-    ax_l.set_title('Amplitude / dissipation noise' if drawn_l
+    ax_l.set_title('Loop noise: along (frequency), across (dissipation)' if drawn_l
                    else 'no loop spectra', fontsize = 9)
     for ax, drawn in ((ax_s, drawn_s), (ax_l, drawn_l)):
         ax.grid(alpha = 0.3, which = 'both')
@@ -2296,6 +2372,8 @@ def build_device(root, out_root, force = False, dpi = FIG_DPI,
         with open(notes_path, encoding = 'utf-8') as fh:
             body.append(f'<div class="notes">{_esc(fh.read())}</div>')
     attrs = inv['attrs']
+    if device_calibration_warning(inv):
+        body.insert(0, warning_html(device_calibration_warning(inv)))
     if attrs.get('warning'):
         body.insert(0, warning_html(attrs['warning']))
     if attrs.get(dl.WORK_BY):
@@ -2389,7 +2467,9 @@ def build_device(root, out_root, force = False, dpi = FIG_DPI,
         items.append(dict(
             label = f"{c['path']} ({c['created']})", notes = c['notes'],
             path = c['path'], figures = figs, files = files,
-            text = 'selection: ' + json.dumps(c['selection']) + '; '
+            warning = c.get('warning', ''),
+            text = ('5b (pole inversion)' if c.get('method') == 'pole'
+                    else '5a') + '; selection: ' + json.dumps(c['selection']) + '; '
             + '; '.join(f"{s['name']}: {s.get('n_calibrated')} of "
                         f"{s.get('n_tones')} tones calibrated"
                         + (', IQ fit' if s.get('iq_fit') else '')

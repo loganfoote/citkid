@@ -23,7 +23,7 @@ noise spectra. Run them in this order:
 | 9 | `4c_ts_series.py` (for a series): timestreams at each point of an external parameter (blackbody power, temperature) | Tuning and timestreams |
 | 10 | `store_browser.py` (optional, any time): look around the store | this one |
 | 10b | `view_timestreams.py` (optional, any time): look at saved timestreams | Tuning and timestreams |
-| 11 | `5_calibrate_streams.py`: calibrate the timestreams | Tuning and timestreams |
+| 11 | `5a_calibrate_streams.py`: calibrate the timestreams (or `5b_calibrate_streams_pole.py`: pole-inversion calibration) | Tuning and timestreams |
 | 12 | `6a_find_photons.py`: photons and high-energy events (HEEs) | Timestream analysis (in development) |
 | 13 | `6b_hee.py`: lifetimes from HEEs | Timestream analysis (in development) |
 | 14 | `6c_psds.py`: noise spectra | Timestream analysis (in development) |

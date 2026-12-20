@@ -21,12 +21,12 @@ data). Measurement procedure scripts are in `procedures/`, with guides in
 |---|---|
 | `getting_started.pdf` | The environment, CRS basics, configuring the board (read first) |
 | `vna_screening.pdf` | VNA sweeps and resonance finding (`1_vna_sweep.py`, `2_find_resonances.py`) |
-| `tuning_timestreams.pdf` | Tuning (`3_tune.py`, or `3_tune_gui.py` for a setup window that starts from an earlier tuning), timestreams (`4a`–`4c`), and calibration (`5_calibrate_streams.py`) |
+| `tuning_timestreams.pdf` | Tuning (`3_tune.py`, or `3_tune_gui.py` for a setup window that starts from an earlier tuning), timestreams (`4a`–`4c`), and calibration (`5a_calibrate_streams.py`) |
 | `timestream_analysis.pdf` | Photons, high-energy events and noise spectra (`6a`–`6c`); in development |
 | `nep.pdf` | NEP from a blackbody series or from photons (`6d`, `6e`); in development |
 | `report.pdf` | Browsable report pages of every device (`7_report_site.py`); in development |
 
-The procedures through `5_calibrate_streams.py` are stable. The analysis
+The procedures through `5a_calibrate_streams.py` are stable. The analysis
 procedures (`6a`–`7`) still change from release to release: their
 settings and saved results may not carry over.
 

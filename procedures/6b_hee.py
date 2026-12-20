@@ -402,7 +402,8 @@ def main(args):
     timestreams, datasets = pf.list_all_timestreams(root)
     if not timestreams:
         raise KeyError('the store has no calibrated timestreams: run '
-                       '5_calibrate_streams.py first')
+                       '5a_calibrate_streams.py (or '
+                       '5b_calibrate_streams_pole.py) first')
     print(pf.describe_timestreams(timestreams))
     if not TIMESTREAMS:
         print(cf.describe_results(root))

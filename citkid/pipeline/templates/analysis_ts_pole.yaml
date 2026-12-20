@@ -1,0 +1,41 @@
+### ----------------------------- ###
+###         Analysis steps        ###
+### ----------------------------- ###
+# Pole-inversion calibration (citkid.xcal.poleinv): one model of the fine
+# sweep (background x one factor per resonance), inverted in closed form for
+# every timestream sample. No IQ circle fit, x(theta) polynomial or mask.
+# Use with cal_ts_pole.yaml (or cal_ts_cal_pole.yaml for stream DataSets).
+
+ANALYSIS_STEPS:
+  1 :
+    task: make_fr_spans
+    # global step.
+  2 :
+    task: get_pole_tones
+    # global step: every row's sweep and timestream tones, so a neighbor
+    # with its own tone is recognized (driven_neighbor flag). Filled in by
+    # 5b_calibrate_streams_pole.py (param_overrides from DS.fres and DS.ft);
+    # false: no tone information.
+    params:
+      pole_tones_given: false
+      pole_tones_ts_given: false
+  3 :
+    task: fit_gain
+    params:
+      span_mult: 1
+  4 :
+    task: fit_pole
+    params:
+      # per row: 0 auto, 1 single resonance, 2-4 that many resonances
+      # (e.g. 2 to mark a row as double), -1 reject, -2 keep (auto, but a
+      # bifurcated row is flagged instead of rejected)
+      pole_decision: 0
+      # most unlisted resonances searched for in the sweep (auto). 0: on
+      # real sweeps an extra pole was nearly always one line split in two
+      # to absorb a lineshape the model misses (now absorbed by the
+      # lineshape correction); mark a real double by hand (decision 2)
+      pole_max_extra: 0
+  5 :
+    task: get_pole_theta_offset
+    # theta = 0 at the model's point at the tone: no timestream needed (the
+    # whole analysis uses only the sweeps, the tones and the resonance list)

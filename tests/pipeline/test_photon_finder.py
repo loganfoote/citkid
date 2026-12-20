@@ -15,21 +15,23 @@ def test_timestream_data_blocks(monkeypatch):
     """
     calls = []
 
-    def fake_apply(DS, root, source, rows = None):
+    def fake_apply(DS, root, source, rows = None, outputs = ('xt',)):
         """
         Stand in for the calibration: record the rows, give short x.
 
         Parameters:
         DS, root, source: unused.
         rows (list of int): the rows.
+        outputs (tuple of str): the x output asked for.
 
         Returns:
-        out (dict): 'xt': one short array per row.
+        out (dict): output name: one short array per row.
         """
         calls.append(list(rows))
-        return {'xt': [np.full(64, float(r)) for r in rows]}
+        return {outputs[0]: [np.full(64, float(r)) for r in rows]}
 
     monkeypatch.setattr(pf, 'apply_stream_calibration', fake_apply)
+    monkeypatch.setattr(pf, 'pulse_output', lambda DS: 'xt')
     rng = np.random.default_rng(0)
     # 50 M samples per tone: 600 MB of x and detection per tone, so
     # three tones per block under BLOCK_BYTES, not 20 under the limit

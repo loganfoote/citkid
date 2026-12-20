@@ -1,6 +1,6 @@
 ---
 title: "Tuning and timestreams"
-subtitle: "3_tune, 4a_stream, 4b_stream_batch, 4c_ts_series, view_timestreams, 5_calibrate_streams"
+subtitle: "3_tune, 4a_stream, 4b_stream_batch, 4c_ts_series, view_timestreams, 5a_calibrate_streams, 5b_calibrate_streams_pole"
 ---
 
 # Overview
@@ -19,7 +19,8 @@ series in "NEP", and the pages in "Report". Configure the board with
 | `4b_stream_batch.py` | The same without a window: calibrate, write, take the runs in the settings | `ts{n}` |
 | `4c_ts_series.py` | A series of timestreams over an external parameter (blackbody power, temperature, ...): at each named point, a calibration and the runs | `ts{n}` |
 | `view_timestreams.py` | Any time: look at saved runs with the plots of 4a (no board) | nothing |
-| `5_calibrate_streams.py` | Calibrates timestreams, in a window and then in batch | `ts_cal{c}` |
+| `5a_calibrate_streams.py` | Calibrates timestreams, in a window and then in batch | `ts_cal{c}` |
+| `5b_calibrate_streams_pole.py` | The alternative: pole-inversion calibration, flagged rows reviewed in a window | `ts_cal{c}` |
 
 ```text
 <device>.zarr/
@@ -86,7 +87,7 @@ current reason when it is marked already.
 |---|---|---|---|
 | `3_tune.py`, IQ series window | Mark Tone Bad (B); X marks the selected fit point bad, Shift+X every point of the tone (asks keep as a note or remove as bad), Ctrl+Shift+X the points above. The toolbar shows the tone's marks | global | Add Note (N) |
 | `3_tune.py`, fq_finder window | Rejecting a tone (B, with the chosen reason; B again restores it); un-rejecting clears it | global | N |
-| `5_calibrate_streams.py` window | Mark tone bad (B), or a panel's Bad Data | global (forced); local (forced) for the IQ fit panel, whose fit no later stage uses | N |
+| `5a_calibrate_streams.py` window | Mark tone bad (B), or a panel's Bad Data | global (forced); local (forced) for the IQ fit panel, whose fit no later stage uses | N |
 | `6a`, `6b` windows | B (again to clear) | local | N |
 | `6c_psds.py` overview window | B (again to clear); marked tones and `BAD_TONES` are left out of the spectra | local | N |
 
@@ -354,7 +355,7 @@ calibration loop with the timestream's points, and the PSD (Show
 PSD); R rescales, H shows the help. `--tuning name` opens on a
 tuning.
 
-# 5_calibrate_streams.py: calibrate timestreams
+# 5a_calibrate_streams.py: calibrate timestreams
 
 `CALIBRATE` lists the runs to calibrate: by name or `run = n`, with the
 zarr chunks to load (a few are enough) and optionally the tone sets.
@@ -377,7 +378,7 @@ scripts, and the report's fit table shows the row as bad.
 
 ## Settings
 
-{{settings:5_calibrate_streams.py}}
+{{settings:5a_calibrate_streams.py}}
 
 | Setting | Meaning |
 |---|---|
@@ -391,3 +392,46 @@ scripts, and the report's fit table shows the row as bad.
 ## Command line
 
 `--cal name`, `--new`, `--fit-iq`, `--no-gui`.
+
+# 5b_calibrate_streams_pole.py: the pole-inversion calibration
+
+The alternative to 5a, with the same `CALIBRATE`, `CALIBRATION_NAME` and
+groups (`ts_cal{c}`, attribute `method = 'pole'`; a calibration
+continues only with the script that made it). Each fine sweep is fitted
+with one model (background times one factor per resonance, with listed
+neighbors), times a smooth lineshape correction (the sweep's ratio to the
+model, smoothed), and every timestream sample is inverted through it in
+closed form: there is no circle fit, x(theta) polynomial or mask to set,
+and the whole circle is valid, cosmic-ray peaks included. The correction
+lets the curve follow the sweep where the model does not (a slightly
+nonlinear readout amplifier, shallow or odd lineshapes); its size is the
+`lineshape` flag. The outputs are `xt`
+(the full inversion: unbiased, for spectra and pulse heights),
+`xt_hybrid` (lower readout noise on a nonlinear resonator, but biased when
+the resonator's dissipation moves), `xit` (Im x: 6c and the report add an Im Sxx spectrum),
+`At` and `thetat`.
+
+Every row gets a status: ok, flagged (a look is wanted: e.g. a distorted
+lineshape, a driven neighbor, a tone far from resonance, a recovered
+bifurcation) or rejected (bifurcated, fit failed). The window
+fits every row first, then shows the flagged and rejected rows first.
+The decision box sets a row's decision: auto, single, two to four
+resonances (e.g. mark a row as double), keep (a bifurcated row is
+flagged, not rejected) or reject. A driven neighbor (another tone within
+a few linewidths) cannot be fixed by choosing a fit: reject the row or
+re-measure.
+
+## Settings
+
+{{settings:5b_calibrate_streams_pole.py}}
+
+| Setting | Meaning |
+|---|---|
+| `CALIBRATE`, `CALIBRATION_NAME`, `F_AVG`, `INTERACTIVE` | As 5a |
+| `PARAMS` | As 5a; the parameters are `pole_decision` (every row's default decision: 0 auto, 1 single, 2 to 4 that many resonances, -1 reject, -2 keep) and `pole_max_extra` (most unlisted resonances searched for, default 0: on real sweeps an extra pole was nearly always one line split in two, so mark a real double by hand) |
+| `USE_TONES` | Tell the fit every row's tones, so a neighbor with its own tone is recognized (`driven_neighbor`) |
+| `COMPRESSED` | The readout amplifier was compressing. The pole inversion can't tell compression from the resonator's nonlinearity, and no flag catches it (in simulation, 5–15% compression gave Sxx 10–35% and photon pulse heights 5–25% wrong; 5a was worse still). True: the calibration is marked `compressed`, and the report warns on it and at the top of the device page, as it does for every 5a calibration. To use 5a instead, run 5a |
+
+## Command line
+
+`--cal name`, `--new`, `--no-gui`, `--compressed`.

@@ -32,7 +32,7 @@ import zarr
 
 from .. import daq_layout as dl
 from .dataset import DataSet
-from .framework import plStep
+from .framework import plStep, find_pl_path
 
 # Which tones a DataSet holds
 ROWS = ('resonators', 'calibration', 'all')
@@ -434,6 +434,36 @@ def open_stream_dataset(
                                               rows = rows, f_avg = f_avg),
         write_buffer = write_buffer)
 
+def has_output(DS, name):
+    """
+    Whether a DataSet's calibration can produce an output.
+
+    Parameters:
+    DS (DataSet): the DataSet.
+    name (str): output name, e.g. 'xt_bare' or 'xit'.
+
+    Returns:
+    has (bool): True if its calibration path produces ``name``.
+    """
+    return find_pl_path(DS.cal_pl, name) is not None
+
+def pulse_output(DS):
+    """
+    The x output to use for pulse heights (photons, cosmic rays):
+    ``xt_bare`` (the full inversion) for a pole-inversion calibration
+    (5b_calibrate_streams_pole.py), whose default ``xt`` (made for spectra)
+    is up to tens of percent off for large pulses on strongly nonlinear
+    resonators; ``xt`` otherwise.
+
+    Parameters:
+    DS (DataSet): the DataSet.
+
+    Returns:
+    name (str): 'xt_bare' or 'xt'.
+    """
+    # 5b stores before xt became the full inversion kept it as xt_bare
+    return 'xt_bare' if has_output(DS, 'xt_bare') else 'xt'
+
 def apply_stream_calibration(
     DS, store, source, rows = None, outputs = ('xt',), verbose = False
 ):
@@ -627,7 +657,8 @@ def calibrated_timestream(
         cals = dl.list_indices(root, 'ts_cal')
         if not cals:
             raise KeyError('the store has no ts_cal group: run '
-                           '5_calibrate_streams.py first')
+                           '5a_calibrate_streams.py (or '
+                           '5b_calibrate_streams_pole.py) first')
         cal = cals[-1]
     if isinstance(cal, (int, np.integer)):
         cal = dl.set_name(int(cal), 'ts_cal')
@@ -649,7 +680,7 @@ def calibrated_timestream(
 def open_calibration(root, cal):
     """
     Reopen the DataSets of a stream calibration (``ts_cal{c}``, made by
-    5_calibrate_streams.py), e.g. to apply them to whole runs
+    5a_calibrate_streams.py), e.g. to apply them to whole runs
     (``apply_stream_calibration``).
 
     Parameters:
@@ -666,7 +697,7 @@ def open_calibration(root, cal):
     KeyError: if the group records no selection of streams, or has no
         DataSet for a tone set the selection needs (e.g. a calibration
         made by an earlier version, with one DataSet per decimation
-        stage: calibrate again with 5_calibrate_streams.py).
+        stage: calibrate again with 5a_calibrate_streams.py).
     """
     cal = root[cal] if isinstance(cal, str) else cal
     if 'selection' not in cal.attrs:
@@ -679,12 +710,16 @@ def open_calibration(root, cal):
             raise KeyError(
                 f'{cal.path} has no DataSet {name!r} for tone set '
                 f"{g['tone_set']} (it has {have}): it was made by another "
-                'version of 5_calibrate_streams.py; run it again to '
+                'version of 5a_calibrate_streams.py; run it again to '
                 'calibrate the streams in the current layout')
         grp = cal[name]
+        # The calibration template it was made with (attribute 'cal_yaml',
+        # e.g. 'ts_cal_pole' from 5b_calibrate_streams_pole.py; none:
+        # the default)
         DS = open_stream_dataset(
             grp, g['sources'], f'{res}/fres_all', f'{res}/qres_all',
-            f_avg = int(grp.attrs.get('f_avg', 1)))
+            f_avg = int(grp.attrs.get('f_avg', 1)),
+            cal_yaml_path = grp.attrs.get('cal_yaml'))
         out[name] = dict(DS = DS, entries = g['entries'], resonators = res,
                          tone_set = g['tone_set'],
                          calibration = g['calibration'])
