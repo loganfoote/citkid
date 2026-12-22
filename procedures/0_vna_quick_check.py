@@ -1,10 +1,10 @@
 """
 Quick VNA sweeps of one device in a window (wiring, power, resonances),
-saved only as a CSV if asked. Needs crs_init.py first.
+saved only as a CSV if asked. Needs 0_crs_init.py first.
 
 Usage:
-    python vna_quick_check.py --modules 1
-    python vna_quick_check.py --modules 1 --no-gui --csv quick.csv
+    python 0_vna_quick_check.py --modules 1
+    python 0_vna_quick_check.py --modules 1 --no-gui --csv quick.csv
 """
 import argparse
 import asyncio

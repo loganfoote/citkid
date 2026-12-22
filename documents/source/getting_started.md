@@ -1,37 +1,51 @@
 ---
 title: "Getting started with the procedures"
-subtitle: "The environment, CRS basics, and crs_init"
+subtitle: "The environment, CRS basics, and 0_crs_init"
 ---
 
 # Overview
 
 The scripts in `procedures/` take a device from a configured CRS board
 to fitted resonances, tuned tones, calibrated timestreams, photons and
-noise spectra. Run them in this order:
+noise spectra. The file names give the order:
 
-| Step | Script | Document |
+| Name | Meaning |
+|---|---|
+| `0_` | Setup, before the first sweep |
+| `1_` to `7_` | The steps, in order; each needs the ones before it |
+| Letter after the number | A variant of the step: choose one in 3 to 5, run any in 6 |
+| `x` after the number | Optional, at that point |
+| `8_` | After the report |
+| `browse_`, `view_` | Any time |
+
+| Script | What it does | Document |
 |---|---|---|
-| 1 | `crs_init.py`: configure the board (after a power cycle) | this one |
-| 2 | `vna_quick_check.py` (optional): check the wiring | VNA screening |
-| 3 | `1_vna_sweep.py`: full VNA sweep | VNA screening |
-| 4 | `vna_view.py` (optional): look at the sweep | VNA screening |
-| 5 | `2_find_resonances.py`: find and fit the resonances | VNA screening |
-| 6 | `3_tune.py`: tone powers and frequencies | Tuning and timestreams |
-| 6b | `3_tune_gui.py` (instead of 6): the same with a setup window: start from an earlier tuning, keep or sweep powers and frequencies | Tuning and timestreams |
-| 7 | `4a_stream.py`: take timestreams in a window | Tuning and timestreams |
-| 8 | `4b_stream_batch.py` (instead of 4a): take timestreams without a window | Tuning and timestreams |
-| 9 | `4c_ts_series.py` (for a series): timestreams at each point of an external parameter (blackbody power, temperature) | Tuning and timestreams |
-| 10 | `store_browser.py` (optional, any time): look around the store | this one |
-| 10b | `view_timestreams.py` (optional, any time): look at saved timestreams | Tuning and timestreams |
-| 11 | `5a_calibrate_streams.py`: calibrate the timestreams (or `5b_calibrate_streams_pole.py`: pole-inversion calibration) | Tuning and timestreams |
-| 12 | `6a_find_photons.py`: photons and high-energy events (HEEs) | Timestream analysis (in development) |
-| 13 | `6b_hee.py`: lifetimes from HEEs | Timestream analysis (in development) |
-| 14 | `6c_psds.py`: noise spectra | Timestream analysis (in development) |
-| 15 | `6d_nep.py` (for a blackbody series, instead of 5 and 6c): NEP from the series | NEP (in development) |
-| 15b | `6e_nep_photons.py` (after 6a): NEP from the single-photon pulse-height histograms | NEP (in development) |
-| 16 | `7_report_site.py`: browsable pages of every device | Report (in development) |
+| `0_crs_init.py` | Configures the board (after a power cycle) | this one |
+| `0_vna_quick_check.py` | Checks the wiring and the array (optional) | VNA screening |
+| `1_vna_sweep.py` | Full VNA sweep | VNA screening |
+| `2_find_resonances.py` | Finds and fits the resonances | VNA screening |
+| `2x_match_resonances.py` | Matches the resonances to another sweep, e.g. another cooldown or device (optional) | VNA screening |
+| `3a_tune.py` | Tone powers and frequencies | Tuning and timestreams |
+| `3b_tune_gui.py` | The same with a setup window (instead of 3a) | Tuning and timestreams |
+| `4a_stream.py` | Takes timestreams in a window | Tuning and timestreams |
+| `4b_stream_batch.py` | Takes timestreams without a window (instead of 4a) | Tuning and timestreams |
+| `4c_ts_series.py` | Timestreams at each point of an external parameter (blackbody power, temperature) | Tuning and timestreams |
+| `5a_calibrate_streams.py` | Calibrates the timestreams | Tuning and timestreams |
+| `5b_calibrate_streams_pole.py` | Pole-inversion calibration (instead of 5a) | Tuning and timestreams |
+| `6a_find_photons.py` | Photons and high-energy events (HEEs) | Timestream analysis (in development) |
+| `6b_hee.py` | Lifetimes from HEEs | Timestream analysis (in development) |
+| `6c_psds.py` | Noise spectra | Timestream analysis (in development) |
+| `6d_nep.py` | NEP from a blackbody series (instead of 5 and 6c) | NEP (in development) |
+| `6e_nep_photons.py` | NEP from the single-photon pulse-height histograms (after 6a) | NEP (in development) |
+| `6x_analysis_template.py` | A starting point for an analysis of your own (optional) | Timestream analysis |
+| `7_report_site.py` | Browsable pages of every device | Report (in development) |
+| `8_export_s21_h5.py` | A sweep and its fitted resonances as a shared result file | VNA screening |
+| `8_archive_store.py` | Zips a finished store, read-only | this one |
+| `browse_store.py` | Looks around the store, edits notes | this one |
+| `view_vna.py` | Shows a saved VNA sweep | VNA screening |
+| `view_timestreams.py` | Shows saved timestreams | Tuning and timestreams |
 
-Steps 12 to 16 are in development: their settings and saved results may
+Steps 6 and 7 are in development: their settings and saved results may
 change between releases.
 
 # The environment
@@ -80,28 +94,28 @@ overwritten: a repeated measurement gets the next index (`vna0`, `vna1`,
 ...). Calibrated timestreams are never saved. A different board or
 firmware needs a new store.
 
-- **Several devices**: `crs_init.py` configures the whole board; the
+- **Several devices**: `0_crs_init.py` configures the whole board; the
   other scripts attach to their own modules, so they can run
   simultaneously on different devices. `4a_stream.py` and
   `4b_stream_batch.py` are the exception: they need the whole board
   while they run, and other scripts stop with an error naming them.
 - **Simulated devices**: `simulation/simulate_store.py` makes a store
   with a simulated device (its settings are the only simulation
-  settings); `3_tune.py`, `4a_stream.py` and `4b_stream_batch.py`
+  settings); `3a_tune.py`, `4a_stream.py` and `4b_stream_batch.py`
   take `--simulate`.
 
 # CRS basics
 
 | Term | Meaning |
 |---|---|
-| Module | One readout chain (DAC out, ADC in). 8 modules in two analog banks (1-4, 5-8); one bank is active, chosen by `crs_init.py` |
+| Module | One readout chain (DAC out, ADC in). 8 modules in two analog banks (1-4, 5-8); one bank is active, chosen by `0_crs_init.py` |
 | Tone | A frequency `fres` and power `ares` (dBm) written to a module; up to 1024 per module |
 | DAC full scale | The DAC's largest output power, always 7 dBm |
 | NCO | A module's center frequency; the module reads out a band around it |
 | Module bandwidth | 500 MHz (600 MHz with `--extended-bw`, more loss at the edges); a band at one NCO frequency is an NCO window |
 | Tone set | The tones written together when they don't all fit the modules' windows; sets are measured one after another |
 | Nyquist zones | 100-2500 MHz (zone 1) and 2500-5000 MHz (zone 2); sweeps skip 10 MHz on each side of 2500 MHz |
-| Global control | Needed for board-wide settings; `crs_init.py`, `4a_stream.py` and `4b_stream_batch.py` take it |
+| Global control | Needed for board-wide settings; `0_crs_init.py`, `4a_stream.py` and `4b_stream_batch.py` take it |
 
 ## Decimation stages
 
@@ -120,7 +134,7 @@ Streams are averaged down in decimation stages 0 (fastest) to 6
 Tones beyond the limit stream in sequential groups with the same NCO
 frequencies.
 
-# crs_init.py: configure the board
+# 0_crs_init.py: configure the board
 
 Sets the clock source, the analog bank, the DAC full scale (7 dBm), the
 module bandwidth and the decimation stage (6), then exits; the board
@@ -129,7 +143,7 @@ while another script is measuring.
 
 ## Settings
 
-{{settings:crs_init.py}}
+{{settings:0_crs_init.py}}
 
 | Setting | Meaning |
 |---|---|
@@ -141,7 +155,7 @@ while another script is measuring.
 
 `--clock SMA`, `--bank-high`, `--extended-bw`.
 
-# store_browser.py: look around a store
+# browse_store.py: look around a store
 
 Opens a store read-only (another script can keep writing; **F5**
 rereads). The left side lists what the procedures made, one tab per
@@ -158,10 +172,12 @@ right side is about the item selected in any of them:
 
 | Left tab | Lists |
 |---|---|
-| VNA sweeps, Resonators, Tunings, Calibration sweeps | What the VNA and tuning scripts made |
+| VNA sweeps, Resonators, Resonance matches, Tunings, Calibration sweeps | What the VNA and tuning scripts made |
 | Runs | Every timestream run (name, notes, stage, length, tone set, calibration, tuning, chunks) |
 | Stream calibrations, Photons, HEEs, Spectra, NEP | The analyses |
 | Store | The tree; expand a group to read its contents |
+
+A kind the store has none of has no tab.
 
 **Rename...** changes the name of a tuning, run, PSD group, NEP sweep
 or photon or HEE result (references follow). Nothing in the browser
@@ -175,8 +191,17 @@ of opening the window.
 
 ## Settings
 
-{{settings:store_browser.py}}
+{{settings:browse_store.py}}
 
 | Setting | Meaning |
 |---|---|
 | `PICK` | Choose the store in a file dialog |
+
+# 8_archive_store.py: zip a finished store
+
+Writes the store as one uncompressed zip, which every script and the
+browser open read-only without unpacking. The store is left in place.
+
+## Command line
+
+`--zip <path>` (default: beside the store).

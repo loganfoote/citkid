@@ -3,7 +3,7 @@ Convert a full VNA sweep taken without the CRS (another VNA, another lab,
 an old file), given as (f, z), to a zarr device store
 (``citkid.daq_layout``): the next ``vna{k}``, in the layout of
 ``1_vna_sweep.py``, so ``2_find_resonances.py``, the VNA report and
-``export_s21_h5.py`` run on it the same way. A sweep without usable phase
+``8_export_s21_h5.py`` run on it the same way. A sweep without usable phase
 is saved too; its resonances are found by hand (``--finder auto``) and
 saved with NaN parameters, since it can't be fit.
 

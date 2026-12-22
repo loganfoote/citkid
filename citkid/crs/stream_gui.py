@@ -320,7 +320,7 @@ class StreamWindow(QtWidgets.QMainWindow):
         self.tones = dl.load_tones(tune['tones'])
         if 'tone_module' not in self.tones:
             raise ValueError(f'{tune.basename}/tones has no tone_module; '
-                             'make the tuning with 3_tune.py')
+                             'make the tuning with 3a_tune.py')
         self.sweep_kwargs = dict(sweep_kwargs or {})
         self.fres_update = dict(fres_update) if fres_update else None
         self.setup = dict(setup) if setup else None
@@ -890,7 +890,7 @@ class StreamWindow(QtWidgets.QMainWindow):
         tones = dl.load_tones(tune['tones'])
         if 'tone_module' not in tones:
             raise ValueError(f'{tune.basename}/tones has no tone_module; '
-                             'make the tuning with 3_tune.py')
+                             'make the tuning with 3a_tune.py')
         if self.written and self.crs is not None and not self.worker.busy:
             self.clear_tones()
         # The tone set and the resonator shown stay where the new tuning

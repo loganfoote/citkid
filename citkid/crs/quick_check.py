@@ -653,7 +653,7 @@ class QuickCheckWindow(QtWidgets.QMainWindow):
             bank = '5-8' if getattr(crs, 'analog_bank_high', False) \
                 else '1-4'
             text += (f' Modules {dropped} are not in the active analog bank '
-                     f'(modules {bank}); crs_init.py sets the bank.')
+                     f'(modules {bank}); 0_crs_init.py sets the bank.')
         if self._sweep_on_start or self._sweep_after_connect:
             self._sweep_after_connect = False
             self._set_status(text)

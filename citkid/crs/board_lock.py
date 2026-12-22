@@ -234,7 +234,7 @@ def _script():
     Return the running script's name.
 
     Returns:
-    name (str): e.g. '3_tune.py'.
+    name (str): e.g. '3a_tune.py'.
     """
     import sys
     return os.path.basename(sys.argv[0]) if sys.argv and sys.argv[0] \

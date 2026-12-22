@@ -467,9 +467,12 @@ def test_kind_tabs_select_and_summarize(qapp, store, monkeypatch):
     win = StoreBrowserWindow(store, title = 't')
     win.show()
     qapp.processEvents()
-    titles = [win.kinds.tabText(i) for i in range(win.kinds.count())]
-    assert titles[:5] == ['VNA sweeps', 'Resonators (1)', 'Tunings (1)',
+    # Only the kinds the store has a tab for, and the store tree
+    titles = [win.kinds.tabText(i) for i in range(win.kinds.count())
+              if win.kinds.isTabVisible(i)]
+    assert titles[:4] == ['Resonators (1)', 'Tunings (1)',
                           'Calibration sweeps (2)', 'Runs (2)']
+    assert 'VNA sweeps' not in titles and 'Resonance matches' not in titles
     assert titles[-1] == 'Store' and 'Stream calibrations (1)' in titles
     assert win.kinds.widget(win.kinds.count() - 1) is win.tree
     # Nothing selected: the store's summary

@@ -1,5 +1,5 @@
 """
-Tuning setup window (``3_tune_gui.py``): the choices made before a
+Tuning setup window (``3b_tune_gui.py``): the choices made before a
 tuning starts. Where to start from (nothing, a tuning of this store, or
 a tuning of another store), what to do about the powers (sweep a list,
 sweep around the starting powers, or keep them with a constant offset),

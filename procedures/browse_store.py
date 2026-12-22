@@ -1,19 +1,24 @@
 """
-Zip a finished device store into one file (uncompressed, opens read-only
-without unpacking). The store is left in place.
+Browse a device store in a window (groups, attributes, timestream runs,
+tone marks), read-only. --runs prints the runs instead.
 
 Usage:
-    python archive_store.py --device deviceA
-    python archive_store.py --store ~/data/cd1/deviceA.zarr --zip /mnt/a.zip
+    python browse_store.py --device deviceA
+    python browse_store.py --pick
+    python browse_store.py --device deviceA --runs
 """
 import argparse
 import os
 from citkid import daq_layout as dl
+from citkid.daq_browser import run_store_browser
+from citkid.qt_compat import set_theme
 
 ################################################################################
 ################################### Settings ###################################
 ################################################################################
-from settings import DATA_DIR, COOLDOWN, DEVICE, SUFFIX
+from settings import DATA_DIR, COOLDOWN, DEVICE, SUFFIX, LIGHT_MODE
+
+PICK = False
 
 ################################################################################
 ################################### Script #####################################
@@ -28,7 +33,7 @@ def parse_args(argv = None):
     Returns:
     args (argparse.Namespace): the options.
     """
-    p = argparse.ArgumentParser(description = 'Zip a device store.')
+    p = argparse.ArgumentParser(description = 'Browse a device store.')
     p.add_argument('--data-dir', default = DATA_DIR)
     p.add_argument('--cooldown', default = COOLDOWN)
     p.add_argument('--device', default = DEVICE)
@@ -37,10 +42,12 @@ def parse_args(argv = None):
                    '(blank: <device>.zarr)')
     p.add_argument('--store', default = None,
                    help = 'store path (instead of data dir/cooldown/device)')
-    p.add_argument('--zip', default = None,
-                   help = 'zip path (default: next to the store, .zarr.zip)')
-    p.add_argument('--no-verify', action = 'store_true',
-                   help = "don't check the zip against the store")
+    p.add_argument('--pick', action = argparse.BooleanOptionalAction,
+                   default = PICK,
+                   help = 'choose the store in a file dialog')
+    p.add_argument('--runs', action = 'store_true',
+                   help = 'print the timestream runs instead of opening '
+                   'the window')
     return p.parse_args(argv)
 
 def store_path(args):
@@ -61,23 +68,32 @@ def store_path(args):
 
 def main(args):
     """
-    Zip the store and print what it holds.
+    Open the browser on the store, or print its timestream runs.
 
     Parameters:
     args (argparse.Namespace): options from ``parse_args``.
 
     Returns:
-    zip_path (str): the zip's path.
+    path (str or None): the store's path (the one chosen in the dialog),
+        or None if none was opened.
     """
+    set_theme(LIGHT_MODE)
     path = store_path(args)
-    dl.check_store(dl.open_store(path))
-    zip_path = dl.archive_store(
-        path, None if args.zip is None else os.path.expanduser(args.zip),
-        verify = not args.no_verify)
-    size = os.path.getsize(zip_path) / 1024 ** 2
-    print(f'Archived {path}\n      to {zip_path} ({size:,.1f} MiB)')
-    print(dl.tree(dl.open_store(zip_path), max_depth = 2))
-    return zip_path
+    if args.runs:
+        root = dl.open_store(path)
+        dl.check_store(root)
+        print(f'{path}: {dl.tree(root, max_depth = 1).count(chr(10)) + 1} '
+              'top-level groups')
+        print(dl.describe_stream_runs(root))
+        return path
+    if args.pick:
+        path = None
+    elif not os.path.exists(path):
+        print(f'{path} does not exist: choose a store in the dialog')
+        path = None
+    path = run_store_browser(path)
+    print(f'Browsed {path}' if path else 'No store opened')
+    return path
 
 if __name__ == '__main__':
     main(parse_args())

@@ -3,8 +3,8 @@ Configure the CRS board (clock, analog bank, DAC full scale, bandwidth,
 decimation). Run it before the other scripts and after a power cycle.
 
 Usage:
-    python crs_init.py
-    python crs_init.py --clock SMA --extended-bw
+    python 0_crs_init.py
+    python 0_crs_init.py --clock SMA --extended-bw
 """
 import argparse
 import asyncio

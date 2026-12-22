@@ -1,7 +1,7 @@
 """
 04b: calibrate a tone set and take the timestreams in RUNS without a
 window, each writing the tone chunks its stage needs
-(tune{k}/cal{j}/write{w}/ts{n}). Needs crs_init.py first. To take
+(tune{k}/cal{j}/write{w}/ts{n}). Needs 0_crs_init.py first. To take
 several sets or settings in a row, loop over ``take`` (or
 ``citkid.crs.procedures.stream_batch``) as ``main`` does.
 
@@ -115,13 +115,13 @@ def find_tuning(root, k = None):
         done = [j for j in dl.list_indices(root, 'tune')
                 if 'tones' in root[dl.set_name(j, 'tune')]]
         if not done:
-            raise KeyError('no tuning has tones yet: run 3_tune.py')
+            raise KeyError('no tuning has tones yet: run 3a_tune.py')
         k = done[-1]
     tune = dl.find_tuning(root, k)
     if tune is None:
         raise KeyError(f'no tuning {k!r}')
     if 'tones' not in tune:
-        raise KeyError(f'{tune.basename} has no tones yet: run 3_tune.py')
+        raise KeyError(f'{tune.basename} has no tones yet: run 3a_tune.py')
     return tune
 
 async def connect(args, root, path):

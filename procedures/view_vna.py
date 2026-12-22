@@ -3,8 +3,8 @@ Show a saved VNA sweep (vna{k}, the latest by default) in a window.
 No CRS needed.
 
 Usage:
-    python vna_view.py --device deviceA
-    python vna_view.py --device deviceA --vna 1
+    python view_vna.py --device deviceA
+    python view_vna.py --device deviceA --vna 1
 """
 import argparse
 import os

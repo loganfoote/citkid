@@ -1,21 +1,22 @@
 ---
 title: "VNA screening"
-subtitle: "vna_quick_check, 1_vna_sweep, vna_view, 2_find_resonances"
+subtitle: "0_vna_quick_check, 1_vna_sweep, view_vna, 2_find_resonances, 2x_match_resonances"
 ---
 
 # Overview
 
 Full VNA sweeps of a device with the CRS, then the resonances found and
-fitted. Configure the board with `crs_init.py` first (see "Getting
+fitted. Configure the board with `0_crs_init.py` first (see "Getting
 started").
 
 | Script | When | What it does | Saves |
 |---|---|---|---|
-| `vna_quick_check.py` | Any time | Quick sweeps in a window | A CSV, if asked |
+| `0_vna_quick_check.py` | Any time | Quick sweeps in a window | A CSV, if asked |
 | `1_vna_sweep.py` | Once per device or setup | Full VNA sweep | `vna{k}` |
-| `vna_view.py` | After a sweep | Shows a saved sweep | Nothing |
+| `view_vna.py` | After a sweep | Shows a saved sweep | Nothing |
 | `2_find_resonances.py` | After each sweep | Finds, checks and fits the resonances | `full_sweep_fit`, `resonators{k}` |
-| `export_s21_h5.py` | After `2_find_resonances.py` | The sweep and its fitted resonances as a shared result file | `s21_<device>.h5`, `.png` |
+| `2x_match_resonances.py` | Optional, after `2_find_resonances.py` on both sweeps | Matches the resonances to those of another sweep (another cooldown, device or sweep) | `res_match{m}` |
+| `8_export_s21_h5.py` | After `2_find_resonances.py` | The sweep and its fitted resonances as a shared result file | `s21_<device>.h5`, `.png` |
 
 ```text
 <device>.zarr/
@@ -23,9 +24,10 @@ started").
                      fres_flagged, fres_manual, res_finder_auto/,
                      full_sweep_fit/
   resonators{k}/     resonator list from vna{k}, used for tuning
+  res_match{m}/      resonances of a vna{k} matched to another sweep's
 ```
 
-# vna_quick_check.py: quick look at a device
+# 0_vna_quick_check.py: quick look at a device
 
 A window for checking the wiring, the power and the resonances before
 the full sweep. Nothing is saved to the store; Save data writes the last
@@ -46,7 +48,7 @@ takes one sweep and saves it with `--csv`.
 
 ## Settings
 
-{{settings:vna_quick_check.py}}
+{{settings:0_vna_quick_check.py}}
 
 | Setting | Meaning |
 |---|---|
@@ -86,7 +88,7 @@ Takes a full sweep of one device and saves it as the next `vna{k}`
 
 `--modules`, `--nyquist`, `--view` / `--no-view`.
 
-# vna_view.py: look at a saved sweep
+# view_vna.py: look at a saved sweep
 
 Shows `vna{k}` (the latest, or `--vna k`): \|S21\| in dB and the phase
 against frequency, with the band edges and the sweep's settings. Drag to
@@ -95,7 +97,7 @@ ramp. No CRS needed.
 
 ## Settings
 
-{{settings:vna_view.py}}
+{{settings:view_vna.py}}
 
 | Setting | Meaning |
 |---|---|
@@ -145,7 +147,52 @@ failed, fr is the finder's frequency.
 
 `--sweep k`, `--finder auto`, `--no-manual`, `--redo <step>`.
 
-# export_s21_h5.py: the sweep as a shared result file
+# 2x_match_resonances.py: match resonances between two sweeps
+
+Optional. Pairs the resonances of a sweep of this store (DS1, the latest
+or `--sweep k`) with those of another sweep (DS2), in the resonance
+matcher window, without the CRS.
+
+- DS2 is the latest sweep of the other store, or `--other-sweep m`. The
+  other store is this one with `OTHER_COOLDOWN`, `OTHER_DEVICE` or
+  `OTHER_SUFFIX` changed, or `--other-store` (a directory or zip). With
+  none of them, DS2 is another sweep of this store.
+- Both sweeps need their resonator lists (`2_find_resonances.py`); the
+  resonances keep the lists' `res_idxs`.
+- The match is saved in this store only, as `res_match{m}`; the other
+  store is never written. Running again on the same two sweeps offers
+  to load the saved match or start over.
+- Closing the window saves; H in the window lists the controls.
+
+| Saved in `res_match{m}` | Meaning |
+|---|---|
+| `fres1`, `res_idx1`, `group_ids1` | DS1 resonances and the group each belongs to |
+| `fres2`, `res_idx2`, `group_ids2` | DS2 resonances and the group each belongs to |
+| `ambiguous_groups` | Groups marked ambiguous (every group with more than one resonance on a side) |
+| attributes | `sweep`, `resonators`, `other_store` (blank: this store), `other_device`, `other_cooldown`, `other_sweep` |
+
+A group links the resonances that are the same resonator; a group with
+nothing on one side is a resonance seen in one sweep only. Resonances
+added in the window get new `res_idxs` from 2000 up, not in either list.
+
+## Settings
+
+{{settings:2x_match_resonances.py}}
+
+| Setting | Meaning |
+|---|---|
+| `SWEEP` | DS1 sweep index in this store (`None`: the latest) |
+| `OTHER_COOLDOWN`, `OTHER_DEVICE`, `OTHER_SUFFIX` | The other store (`None`: as this store) |
+| `OTHER_SWEEP` | DS2 sweep index (`None`: the latest, other than `SWEEP` in the same store) |
+| `INIT_MATCH` | First pairing: `'sorted'` (frequency order) or `'nearest'` (nearest frequency, after `DS2_F_OFFSET`) |
+| `APPLY_FILTER` | Start with the highpass filter on |
+| `DS2_F_OFFSET` | Display shift of DS2, Hz (`None`: the saved one, or 0) |
+
+## Command line
+
+`--other-cooldown`, `--other-store`, `--sweep k`, `--other-sweep m`.
+
+# 8_export_s21_h5.py: the sweep as a shared result file
 
 Writes one sweep with fitted resonators as `s21_<device>.h5` (the
 gain-removed sweep `f`, `i`, `q`; `fr`, `Qi`, `Qc`, `phi`; `mask_reason`
@@ -166,7 +213,7 @@ docstring); `2_find_resonances.py` and this script then run on it.
 
 `simulation/simulate_store.py` makes a store with a VNA sweep of a
 simulated device and its true parameters. `2_find_resonances.py
---store ...` then runs on it as on real data, and `3_tune.py`,
+--store ...` then runs on it as on real data, and `3a_tune.py`,
 `4a_stream.py` and `4b_stream_batch.py` take `--simulate`.
 `citkid.vna.simulate.compare_to_truth` compares the fits with the
 truth. The simulation settings live only here, not in the scripts.

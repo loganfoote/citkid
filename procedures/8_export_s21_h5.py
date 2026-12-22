@@ -9,8 +9,8 @@ Run after 2_find_resonances.py (with a store from 1_vna_sweep.py, or one
 made with citkid.vna.sweep_to_zarr for a sweep taken without the CRS).
 
 Usage:
-    python export_s21_h5.py
-    python export_s21_h5.py --store ~/data/cd1/deviceA.zarr --out ~/results
+    python 8_export_s21_h5.py
+    python 8_export_s21_h5.py --store ~/data/cd1/deviceA.zarr --out ~/results
 """
 import argparse
 import os
@@ -133,7 +133,7 @@ def export(root, k, path, plot = True):
     try:
         import h5py  # noqa: F401
     except ImportError as exc:
-        raise ImportError('export_s21_h5.py needs h5py: add it to the '
+        raise ImportError('8_export_s21_h5.py needs h5py: add it to the '
                           'environment (uv add h5py)') from exc
     from citkid.vna.report import export_s21_result
     return export_s21_result(root, path, k = k, plot = plot)

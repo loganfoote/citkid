@@ -1,6 +1,6 @@
 """
 01: take a full VNA sweep of one device and save it as the next vna{k}
-of the device store. Needs crs_init.py first.
+of the device store. Needs 0_crs_init.py first.
 
 Usage:
     python 1_vna_sweep.py --device deviceA --modules 1 --nyquist both

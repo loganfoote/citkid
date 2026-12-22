@@ -6,7 +6,7 @@ calibrate the tone set (or reuse a calibration) and take the
 timestreams in RUNS (``stream_batch``, as 4b). The point's name is
 saved with its calibration sweep and its runs; a blackbody series is
 analyzed for NEP by 6d_nep.py, which maps the names to powers. Needs
-crs_init.py first.
+0_crs_init.py first.
 
 Usage:
     python 4c_ts_series.py --device deviceA --modules 1
@@ -137,13 +137,13 @@ def find_tuning(root, k = None):
         done = [j for j in dl.list_indices(root, 'tune')
                 if 'tones' in root[dl.set_name(j, 'tune')]]
         if not done:
-            raise KeyError('no tuning has tones yet: run 3_tune.py')
+            raise KeyError('no tuning has tones yet: run 3a_tune.py')
         k = done[-1]
     tune = dl.find_tuning(root, k)
     if tune is None:
         raise KeyError(f'no tuning {k!r}')
     if 'tones' not in tune:
-        raise KeyError(f'{tune.basename} has no tones yet: run 3_tune.py')
+        raise KeyError(f'{tune.basename} has no tones yet: run 3a_tune.py')
     return tune
 
 async def connect(args, root, path):

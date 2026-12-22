@@ -1320,7 +1320,8 @@ class StoreBrowserWindow(QtWidgets.QMainWindow):
     ############################################################################
     def _fill_kinds(self):
         """
-        Fill every kind table from the inventory, and show the counts.
+        Fill every kind table from the inventory, show the counts, and
+        hide the tabs of kinds the store has none of.
         """
         for title in self.kind_tables:
             self._fill_kind(title)
@@ -1328,6 +1329,7 @@ class StoreBrowserWindow(QtWidgets.QMainWindow):
             n = len(self.runs) if title == 'Runs' else \
                 len(self.items.get(title, []))
             self.kinds.setTabText(i, f'{title} ({n})' if n else title)
+            self.kinds.setTabVisible(i, bool(n))
 
     def _fill_kind(self, title):
         """

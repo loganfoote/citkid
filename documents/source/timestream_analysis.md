@@ -1,6 +1,6 @@
 ---
 title: "Timestream analysis"
-subtitle: "6a_find_photons, 6b_hee, 6c_psds, analysis_template"
+subtitle: "6a_find_photons, 6b_hee, 6c_psds, 6x_analysis_template"
 ---
 
 # Overview
@@ -17,11 +17,11 @@ calibration and the spectra itself.
 | `6a_find_photons.py` | Finds photons and HEEs, with a threshold window | `photons/<name>` |
 | `6b_hee.py` | Fits HEE tails pulse by pulse, with a threshold window | `hee/<name>` |
 | `6c_psds.py` | Noise spectra before and after common-mode removal | `ts_psd{p}` |
-| `analysis_template.py` | Lines to copy into your own analysis | your group |
+| `6x_analysis_template.py` | Lines to copy into your own analysis | your group |
 
-# analysis_template.py: your own analysis
+# 6x_analysis_template.py: your own analysis
 
-`analysis_template.py` has no main script: copy its lines into your own
+`6x_analysis_template.py` has no main script: copy its lines into your own
 code. It opens the store, applies a stream calibration to one
 timestream in memory (`calibrated_timestream`: the calibration and the
 run by name or index; `xt`, `thetat`, `At` per tone and sample), reads

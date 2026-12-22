@@ -135,7 +135,7 @@ def find(f, z, grp, args):
         f, z = f[keep], z[keep]
         print(f'find: {int(keep.sum())} of {len(keep)} points, '
               f'{f[0] / 1e6:.3f} to {f[-1] / 1e6:.3f} MHz')
-    # The range looked in (None: no limit), for export_s21_h5.py's crop
+    # The range looked in (None: no limit), for 8_export_s21_h5.py's crop
     grp.attrs['find_range'] = [
         None if args.fmin is None else float(args.fmin),
         None if args.fmax is None else float(args.fmax)]
@@ -213,7 +213,7 @@ def resonator_depths(root, k, fit_grp, fres, Qr):
     """
     Measure the resonator list's dip depths on the gain-removed sweep
     (``full_sweep.measured_depths``). They rank close pairs for
-    ``PAIRS = 'keep_stronger'`` in 3_tune.py.
+    ``PAIRS = 'keep_stronger'`` in 3a_tune.py.
 
     Parameters:
     root (zarr.Group): the store root.

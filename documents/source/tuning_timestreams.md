@@ -1,6 +1,6 @@
 ---
 title: "Tuning and timestreams"
-subtitle: "3_tune, 4a_stream, 4b_stream_batch, 4c_ts_series, view_timestreams, 5a_calibrate_streams, 5b_calibrate_streams_pole"
+subtitle: "3a_tune, 3b_tune_gui, 4a_stream, 4b_stream_batch, 4c_ts_series, view_timestreams, 5a_calibrate_streams, 5b_calibrate_streams_pole"
 ---
 
 # Overview
@@ -9,12 +9,12 @@ After VNA screening: tune the tones, take timestreams and calibrate
 them. The analyses of the calibrated timestreams (photons, HEEs,
 noise spectra) are in "Timestream analysis", the NEP of a blackbody
 series in "NEP", and the pages in "Report". Configure the board with
-`crs_init.py` first (see "Getting started").
+`0_crs_init.py` first (see "Getting started").
 
 | Script | What it does | Saves |
 |---|---|---|
-| `3_tune.py` | Plans the tones, sweeps the power, chooses each tone's power and frequency (two windows) | `tune{k}` |
-| `3_tune_gui.py` | The same steps, chosen in a setup window first: start from a resonator list or an earlier tuning (of this or another store), sweep or keep the powers, sweep or keep the frequencies | `tune{k}` |
+| `3a_tune.py` | Plans the tones (or starts from an earlier tuning, of this or another store), sweeps the power or keeps it, chooses each tone's power and frequency (two windows) or keeps them | `tune{k}` |
+| `3b_tune_gui.py` | `3a_tune.py` with those choices made in a setup window first | `tune{k}` |
 | `4a_stream.py` | Window for calibrating, writing tones, previewing and taking named timestream runs | `ts{n}` |
 | `4b_stream_batch.py` | The same without a window: calibrate, write, take the runs in the settings | `ts{n}` |
 | `4c_ts_series.py` | A series of timestreams over an external parameter (blackbody power, temperature, ...): at each named point, a calibration and the runs | `ts{n}` |
@@ -74,7 +74,7 @@ A bad mark has a scope, chosen in the reason dialog:
 
 Clearing a mark (B again, un-rejecting, or the store browser) clears
 the mark of that stage and scope only. The reports apply the marks as
-they are when the report is built. `store_browser.py` (see Getting
+they are when the report is built. `browse_store.py` (see Getting
 started) lists every
 mark (Tone marks tab) and can clear one or change its scope.
 
@@ -85,15 +85,15 @@ current reason when it is marked already.
 
 | Where | Mark bad | Default scope | Note |
 |---|---|---|---|
-| `3_tune.py`, IQ series window | Mark Tone Bad (B); X marks the selected fit point bad, Shift+X every point of the tone (asks keep as a note or remove as bad), Ctrl+Shift+X the points above. The toolbar shows the tone's marks | global | Add Note (N) |
-| `3_tune.py`, fq_finder window | Rejecting a tone (B, with the chosen reason; B again restores it); un-rejecting clears it | global | N |
+| `3a_tune.py`, IQ series window | Mark Tone Bad (B); X marks the selected fit point bad, Shift+X every point of the tone (asks keep as a note or remove as bad), Ctrl+Shift+X the points above. The toolbar shows the tone's marks | global | Add Note (N) |
+| `3a_tune.py`, fq_finder window | Rejecting a tone (B, with the chosen reason; B again restores it); un-rejecting clears it | global | N |
 | `5a_calibrate_streams.py` window | Mark tone bad (B), or a panel's Bad Data | global (forced); local (forced) for the IQ fit panel, whose fit no later stage uses | N |
 | `6a`, `6b` windows | B (again to clear) | local | N |
 | `6c_psds.py` overview window | B (again to clear); marked tones and `BAD_TONES` are left out of the spectra | local | N |
 
 Resonances the plan drops as too close get a note automatically.
 
-# 3_tune.py: make a tuning
+# 3a_tune.py: make a tuning
 
 Creates a tuning, `tune{k}`, in these steps. `TUNING_NAME` names it: the
 name (or index) of an existing tuning continues that one, a new name
@@ -136,23 +136,46 @@ that.
 `citkid.daq_layout.port_tuning` copies `tones/`, `crs_config/` and the
 resonator list to another store (a new cooldown) without the sweeps.
 
-To tune again at the powers of an earlier tuning, give `TUNING_NAME` a new
-name and set `PORT_TUNING_NAME` to the earlier tuning's name or index (and
-`PORT_STORE` to its store's path when it is in another store): the
-plan, power sweep and power fits are skipped (the same settings
-continue the ported tuning later),
-`tones_init` is the earlier tuning's tones at the frequencies, spans
-and powers `PREDICT` returns (`predict_tones` in the script, from the
-earlier `fres`, `qres` and `ares`; `None` keeps them), and only the fq
-sweep, fq_finder and tones steps run.
+## Starting from an earlier tuning
+
+A new tuning starts from the resonator list (the plan above), or from
+the tones of an earlier tuning: give `TUNING_NAME` a new name and set
+`START_TUNING` to the earlier tuning's name or index (and `START_STORE`
+to its store's path when it is in another store; that tuning is copied
+in first, with its resonator list and CRS settings). The plan is then
+skipped: `tones_init` is the earlier tuning's tones, at the
+frequencies, spans and powers `PREDICT` returns when it is set. Three
+choices decide the other steps:
+
+| Choice | Options | Steps run |
+|---|---|---|
+| `POWERS_MODE` | `'sweep'`: sweep `POWERS`; `'around'`: each tone at its own starting power plus every offset in `POWER_OFFSETS`; `'keep'`: the starting powers plus `KEEP_OFFSET` | power sweep and fits, except for `'keep'` |
+| `FREQUENCIES` | `'finder'`: fq sweep and the fq_finder window; `'auto'`: fq sweep with the automatic frequency update (no window, nothing rejected); `'keep'`: the starting frequencies and spans | fq sweep and fq_finder, except for `'keep'` |
+| `PREDICT` | `None`, or a function of the earlier `fres`, `qres`, `ares` (and `PREDICT_KWARGS`) returning the predicted ones | |
+
+`'around'`, `'keep'` and `FREQUENCIES = 'keep'` need a start point.
+Keeping both the powers and the frequencies of a tuning of this store
+is refused (a copy); of another store's tuning it moves the tuning
+over. The choices are saved in the tuning's setup (`start`, `powers`,
+`predict`, `frequencies`) and the step settings as `parameters`, and
+show on the report's tuning block. A tuning is continued with its own
+choices; the same `START_TUNING` continues it, another one is refused
+(a new start needs a new name). `3b_tune_gui.py` makes these choices
+in a window.
 
 ## Settings
 
-{{settings:3_tune.py}}
+{{settings:3a_tune.py}}
 
 | Setting | Meaning |
 |---|---|
 | `TUNING_NAME` | The tuning's name (or index): continued if it exists, else made (`None`: the latest, or a first one) |
+| `START_TUNING`, `START_STORE` | The tuning to start from (name or index; `None`: the resonator list) and its store (`None`: this one) |
+| `POWERS_MODE` | `'sweep'`, `'around'` or `'keep'` |
+| `POWER_OFFSETS` | The offsets of a sweep around the starting powers, dB |
+| `KEEP_OFFSET` | Added to the kept starting powers, dB |
+| `FREQUENCIES` | `'finder'`, `'auto'` or `'keep'` |
+| `PREDICT`, `PREDICT_KWARGS` | `None`, or a function of the starting `fres`, `qres`, `ares` returning `fres_pred`, `qres_pred`, `ares_pred` (`predict_tones` in the script), called with these keyword arguments |
 | `RESONATORS` | Resonator list index (`None`: the latest) |
 | `MIN_SEP_LW` | Drop tones closer than this to another resonance, linewidths |
 | `PAIRS` | Close pairs: `'drop_both'`, or `'keep_stronger'` (the deeper dip) |
@@ -171,27 +194,26 @@ sweep, fq_finder and tones steps run.
 | `ANL` | Target $a_\mathrm{nl}$: each tone's power is the one where its $a_\mathrm{nl}$ vs power fit reaches this |
 | `ARES_LIMITS` | Chosen powers are clipped to this, dBm |
 | `FALLBACK_NEAREST` | A tone whose power was not chosen (no fit) gets the median power of this many tones nearest to it in frequency |
-| `FQ_WINDOW` | `False` (or `--no-fq-window`): no fq_finder window; every tone takes the automatic frequency update and keeps its span, nothing is rejected |
 | `FRES_UPDATE_METHOD`, `NPOINTS_UPDATE` | fq_finder's starting frequencies: `'none'`, `'spacing'` (the point of fastest motion around the loop), `'spacing_fit'` (a Lorentzian fit to that motion, the point when the fit fails), `'minS21'`, `'distance'`; only the points within `NPOINTS_UPDATE` of the swept frequency are considered (`None`: all) |
 | `RMV_GAIN_SIMPLE` | fq_finder: simple gain correction of the display |
-| `PORT_TUNING_NAME`, `PORT_STORE` | A new tuning keeps the powers of this tuning (name or index; `None`: a full tuning) of this store (`None`) or the store at this path |
-| `PREDICT` | `None`, or a function of the earlier `fres`, `qres`, `ares` returning `fres_pred`, `qres_pred`, `ares_pred` (`predict_tones` in the script) |
 | `STEPS`, `REDOABLE` | The steps of a tuning in order, and those `--redo` may run again; leave them |
 
 ## Command line
 
 `--modules`, `--tuning name`, `--redo <step>`, `--windows`,
-`--list-windows`, `--port-tune name`, `--no-fq-window`, `--simulate`.
+`--list-windows`, `--start-tuning name`, `--start-store path`,
+`--powers`, `--frequencies`, `--simulate`.
 
-# 3_tune_gui.py: a tuning from choices in a window
+# 3b_tune_gui.py: a tuning from choices in a window
 
-The steps of `3_tune.py` (which it uses), decided in a setup window
-opened first (`SETUP_WINDOW`; `--no-gui` takes the settings). Each
-choice's text box below it starts from the script's setting:
+`3a_tune.py` with its choices for a new tuning made in a setup window
+opened first. The window starts from `3a_tune.py`'s settings (edit
+them there; this script has only `SETUP_WINDOW`), and `3a_tune.py`'s
+steps then run. Continuing a tuning opens no window.
 
 | Choice | Options |
 |---|---|
-| Start from | Nothing (the plan from a resonator list, as `3_tune.py`); a tuning of this store; a tuning of another store (Another store..., copied in with its resonator list and CRS settings). The list shows each tuning's tones, sets, power range and date |
+| Start from | Nothing (the plan from a resonator list, as `3a_tune.py`); a tuning of this store; a tuning of another store (Another store..., copied in with its resonator list and CRS settings). The list shows each tuning's tones, sets, power range and date |
 | Powers | Sweep the powers (the list, dBm); sweep around the starting powers (each tone at its own power plus every offset in the list, dB); keep the starting powers with a constant offset (dB) |
 | PREDICT | Apply `PREDICT` to the starting frequencies, spans and powers (only with a start point, and only when the script sets it) |
 | Frequencies and spans | fq sweep and the fq_finder window; fq sweep with the automatic frequency update only; keep the starting ones |
@@ -206,34 +228,22 @@ the keyword arguments of `PREDICT`; fq_finder's `FRES_UPDATE_METHOD`,
 `NPOINTS_UPDATE`, `RMV_GAIN_SIMPLE`), typed as Python values (`'spacing'`
 with its quotes, `None`, `(0.05, 0.8)`).
 
-Around and keep need a start point. Keeping both the powers and the
-frequencies of a tuning of this store is refused (a copy); of another
-store's tuning it moves the tuning over. A line in the window says
-which steps will run. The choices are saved with the tuning's setup
-(`start`, `powers`, `predict`, `frequencies`) and the parameters as
-`parameters`, and show on the report's tuning block; a tuning is
-continued with its own choices, and `--redo` works as in `3_tune.py`.
+The rules are those of `3a_tune.py` (Starting from an earlier tuning):
+the window refuses the same impossible choices, and a line in it says
+which steps will run. The choices and parameters are saved with the
+tuning as there.
 
 ## Settings
 
-{{settings:3_tune_gui.py}}
+{{settings:3b_tune_gui.py}}
 
 | Setting | Meaning |
 |---|---|
-| `SETUP_WINDOW` | Open the setup window for a new tuning (`--no-gui`: the settings below decide) |
-| `START_TUNING`, `START_STORE` | The tuning to start from (name or index; `None`: none) and its store (`None`: this one) |
-| `POWERS_MODE` | `'sweep'`, `'around'` or `'keep'` |
-| `POWER_OFFSETS` | The offsets of a sweep around the starting powers, dB |
-| `KEEP_OFFSET` | Added to the kept starting powers, dB |
-| `FREQUENCIES` | `'finder'`, `'auto'` or `'keep'` |
-| `PREDICT`, `PREDICT_KWARGS` | As in `3_tune.py`, called with these keyword arguments (the PREDICT parameters window changes them) |
-| the rest | As in `3_tune.py` |
+| `SETUP_WINDOW` | Open the setup window for a new tuning (`False`, or `--no-gui`: run as `3a_tune.py`) |
 
 ## Command line
 
-`--modules`, `--tuning name`, `--start-tuning name`, `--start-store
-path`, `--powers`, `--frequencies`, `--no-gui`, `--redo <step>`,
-`--simulate`.
+Those of `3a_tune.py`, and `--no-gui`.
 
 # 4a_stream.py: take timestreams
 
@@ -256,7 +266,7 @@ A calibration is valid only while the NCO frequencies are unchanged, so
 work one tone set at a time: calibrate, write the tones, preview and
 run, then the next set. Restarting the script keeps the calibrations
 usable unless something else set the NCOs in between (a power cycle,
-`crs_init.py`). Tones stay written between captures and runs; a
+`0_crs_init.py`). Tones stay written between captures and runs; a
 calibration sweep clears them. The script holds the board while its
 window is open. `--simulate` streams the store's simulated device.
 
@@ -269,8 +279,8 @@ window is open. `--simulate` streams the store's simulated device.
 | `PREVIEW_DEC`, `PREVIEW_S` | Preview decimation stage and duration, s |
 | `PRESETS` | Runs offered in the window: name, stage, duration, notes |
 | `EXTRA_FEATURES` | `True`: show the Adjust tones box |
-| `NPOINTS_FINE`, `NPOINTS_GAIN`, `GAIN_SPAN_FACTOR`, `NSAMPS` | Calibration sweeps, as in `3_tune.py` |
-| `FRES_UPDATE` | `None`, or `dict(method = 'spacing', max_shift = 0.1, npoints_update = None)`: after each calibration sweep, move every tone to the resonance its fine sweep shows (`method`: `'spacing'`, `'spacing_fit'`, `'distance'` or `'minS21'`, as in `3_tune.py`; only the points within `npoints_update` of the swept frequency are considered, `None`: all), if the move is at most `max_shift` of the sweep span; a tone whose update is farther keeps its frequency. The frequencies swept are kept as `fres_sweep` |
+| `NPOINTS_FINE`, `NPOINTS_GAIN`, `GAIN_SPAN_FACTOR`, `NSAMPS` | Calibration sweeps, as in `3a_tune.py` |
+| `FRES_UPDATE` | `None`, or `dict(method = 'spacing', max_shift = 0.1, npoints_update = None)`: after each calibration sweep, move every tone to the resonance its fine sweep shows (`method`: `'spacing'`, `'spacing_fit'`, `'distance'` or `'minS21'`, as in `3a_tune.py`; only the points within `npoints_update` of the swept frequency are considered, `None`: all), if the move is at most `max_shift` of the sweep span; a tone whose update is farther keeps its frequency. The frequencies swept are kept as `fres_sweep` |
 
 ## Command line
 
@@ -303,7 +313,7 @@ your own script, changing the settings between calls.
 | `FRES_UPDATE` | As in `4a_stream.py` |
 | `TONE_CHUNKS` | Which of the chunks planned for a run's stage to stream, e.g. `[0, 1]` (`None`: all) |
 | `RUNS` | The timestreams taken on each set, in order: `name` (with several sets, `<name>_set<s>` per set), `dec_stage`, `duration_s`, `notes` |
-| `NPOINTS_FINE`, `NPOINTS_GAIN`, `GAIN_SPAN_FACTOR`, `NSAMPS` | Calibration sweep, as in `3_tune.py` |
+| `NPOINTS_FINE`, `NPOINTS_GAIN`, `GAIN_SPAN_FACTOR`, `NSAMPS` | Calibration sweep, as in `3a_tune.py` |
 
 ## Command line
 

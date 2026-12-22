@@ -7,6 +7,7 @@ procedure guides in ``documents/procedures/``).
 <device>.zarr/
 ├── vna{k}/                raw VNA sweeps (stitched over bands)
 ├── resonators{k}/         resonators found on vna{k} (res_idxs_all, ...)
+├── res_match{m}/          a sweep's resonances matched to another's (2x)
 ├── tune{k}/               tunings: crs_config/, tones_init/, tones/, ...
 │   │                      (attrs['resonators']: the list they use)
 │   ├── cal{j}/            calibration sweep of one tone set (4)
@@ -482,7 +483,7 @@ def tuning_config(crs, plan):
         raise ValueError(
             f"the plan uses extended_bw = {plan['extended_bw']}, the board "
             f'{crs.extended_bw}: plan with the board\'s setting, or change '
-            'it with crs_init.py')
+            'it with 0_crs_init.py')
     config = tune_config(crs)
     del config['ncos']
     config['tone_sets'] = [{str(m): float(f) for m, f in s.items()}
@@ -1412,10 +1413,10 @@ def set_run_notes(root, tuning, n, text):
 def notes_entries(root):
     """
     List everything notes can be kept on, which is what the report site
-    shows notes for: the store, the VNA sweeps, the tunings and their
-    calibration sweeps, the stream calibrations, the photon, high-energy
-    event (HEE) and PSD results, and every timestream run (the notes in its run
-    record).
+    shows notes for: the store, the VNA sweeps, the resonator lists and
+    resonance matches, the tunings and their calibration sweeps, the
+    stream calibrations, the photon, high-energy event (HEE) and PSD
+    results, and every timestream run (the notes in its run record).
 
     Parameters:
     root (zarr.Group): the store root.
@@ -1437,7 +1438,8 @@ def notes_entries(root):
     groups = []
     for name in root.group_keys():
         g = root[name]
-        if name.startswith(('vna', 'resonators', 'ts_cal', 'ts_psd')):
+        if name.startswith(('vna', 'resonators', 'res_match', 'ts_cal',
+                            'ts_psd')):
             groups.append(g)
         elif name.startswith('tune'):
             groups.append(g)
@@ -1467,7 +1469,8 @@ def notes_entries(root):
 # kind's title and how an entry of ``notes_entries`` is recognized
 ITEM_KINDS = (
     ('VNA sweeps', r'vna\d+'), ('Resonators', r'resonators\d+'),
-    ('Tunings', r'tune\d+'), ('Calibration sweeps', r'tune\d+/cal\d+'),
+    ('Resonance matches', r'res_match\d+'), ('Tunings', r'tune\d+'),
+    ('Calibration sweeps', r'tune\d+/cal\d+'),
     ('Runs', 'run'), ('Stream calibrations', r'ts_cal\d+'),
     ('Photons', r'photons/[^/]+'), ('HEEs', r'hee/[^/]+'),
     ('Spectra', r'ts_psd\d+'), ('NEP', r'nep/[^/]+'),

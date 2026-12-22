@@ -3,7 +3,7 @@
 set, write its tones, preview, and run named timestreams
 (tune{k}/cal{j}/write{w}/ts{n}). 4b_stream_batch.py does it without
 a window.
-Takes the board for itself while open. Needs crs_init.py first.
+Takes the board for itself while open. Needs 0_crs_init.py first.
 
 Usage:
     python 4a_stream.py --device deviceA --modules 1
@@ -110,13 +110,13 @@ def find_tuning(root, k = None):
         done = [j for j in dl.list_indices(root, 'tune')
                 if 'tones' in root[dl.set_name(j, 'tune')]]
         if not done:
-            raise KeyError('no tuning has tones yet: run 3_tune.py')
+            raise KeyError('no tuning has tones yet: run 3a_tune.py')
         k = done[-1]
     tune = dl.find_tuning(root, k)
     if tune is None:
         raise KeyError(f'no tuning {k!r}')
     if 'tones' not in tune:
-        raise KeyError(f'{tune.basename} has no tones yet: run 3_tune.py')
+        raise KeyError(f'{tune.basename} has no tones yet: run 3a_tune.py')
     return tune
 
 def main(args):

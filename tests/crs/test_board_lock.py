@@ -105,8 +105,8 @@ def test_stale_lock_and_markers_are_removed(lock_dir):
 
 def test_board_in_use_blocks_exclusive(lock_dir):
     write(lock_dir / f'crs{SERIAL}.inuse.{other_pid()}', other_pid(),
-          '3_tune.py')
-    with pytest.raises(bl.BoardBusyError, match = '3_tune.py'):
+          '3a_tune.py')
+    with pytest.raises(bl.BoardBusyError, match = '3a_tune.py'):
         with bl.exclusive(SERIAL):
             pass
     # This process's own marker doesn't block it

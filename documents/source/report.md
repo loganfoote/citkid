@@ -1,18 +1,17 @@
 ---
 title: "Report"
-subtitle: "7_report_site, set_notes"
+subtitle: "7_report_site"
 ---
 
 # Overview
 
 The pages of every device: what was taken, the figures and the
-results of the analyses, one page per resonator. Notes written
-with `set_notes.py` or the store browser appear on the pages.
+results of the analyses, one page per resonator. Notes written in
+the store browser (`browse_store.py`) appear on the pages.
 
 | Script | What it does | Saves |
 |---|---|---|
 | `7_report_site.py` | Browsable pages of every device: what was taken, the figures, one page per resonator | Files in a folder |
-| `set_notes.py` | Any time: add notes to the store or a group, shown on the pages | `notes` attributes |
 
 # 7_report_site.py: browsable pages
 
@@ -70,9 +69,7 @@ The site is served from the NAS (QNAP Web Server, PHP on), from the
 
 Notes come from the store: the `notes` of the store itself, the VNA
 sweep, tuning, runs and results, set when they are taken or later in
-the store browser's Notes tab or with `set_notes.py`
-(`python set_notes.py --store <store> --path photons/dark "text"`;
-without text it lists the notes).
+the store browser's Notes tab.
 
 ## Settings
 
