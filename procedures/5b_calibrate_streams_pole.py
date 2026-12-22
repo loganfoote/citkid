@@ -27,14 +27,13 @@ Usage:
     python 5b_calibrate_streams_pole.py --device deviceA --compressed
 """
 import argparse
-import importlib.util
 import os
 from collections import Counter
 import numpy as np
 from citkid import daq_layout as dl
 from citkid.pipeline.analysis import AnalysisRunner
 from citkid.pipeline.stream_sources import (
-    open_stream_dataset, plan_stream_datasets
+    calibration_group, open_stream_dataset, plan_stream_datasets
 )
 from citkid.xcal import poleinv
 from citkid.zarr_util import to_jsonable
@@ -75,21 +74,6 @@ NOTES = """
 ################################################################################
 ################################### Script #####################################
 ################################################################################
-def _load_5a():
-    """
-    Import 5a_calibrate_streams.py (its store and ts_cal group helpers).
-
-    Returns:
-    module: the script as a module.
-    """
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                        '5a_calibrate_streams.py')
-    spec = importlib.util.spec_from_file_location('_calibrate_streams_5a',
-                                                  path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
 def parse_args(argv = None):
     """
     Parse the command-line options (defaults from the settings above).
@@ -125,6 +109,22 @@ def parse_args(argv = None):
     p.add_argument('--notes', default = NOTES,
                    help = 'notes saved with the data (quote multi-line text)')
     return p.parse_args(argv)
+
+def store_path(args):
+    """
+    Return the device store's path.
+
+    Parameters:
+    args (argparse.Namespace): options from ``parse_args``.
+
+    Returns:
+    path (str): ``--store``, or
+        ``<data dir>/<cooldown>/<device>[_<suffix>].zarr``.
+    """
+    if args.store:
+        return os.path.expanduser(args.store)
+    return dl.store_path(args.data_dir, args.cooldown, args.device,
+                         args.suffix)
 
 def tone_overrides(DS):
     """
@@ -183,9 +183,8 @@ def main(args):
     Returns:
     datasets (dict or None): name: DataSet, or None if only listed.
     """
-    m5a = _load_5a()
     set_theme(LIGHT_MODE)
-    path = m5a.store_path(args)
+    path = store_path(args)
     root = dl.open_store(path, mode = 'a')
     dl.check_store(root)
     print(dl.describe_stream_runs(root))
@@ -193,8 +192,8 @@ def main(args):
         print('Set CALIBRATE at the top of the script to choose streams.')
         return None
     groups = plan_stream_datasets(root, CALIBRATE)
-    cal = m5a.cal_group(root, CALIBRATE, args.new, args.notes,
-                        which = args.cal, method = 'pole')
+    cal = calibration_group(root, CALIBRATE, args.new, args.notes,
+                            which = args.cal, method = 'pole')
     if args.compressed:
         cal.attrs['compressed'] = True
         print('COMPRESSED: the calibration is marked as made with a '

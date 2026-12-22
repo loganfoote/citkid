@@ -1190,6 +1190,9 @@ def test_05b_calibrate_streams_pole(tmp_path, monkeypatch, capsys):
 
     asyncio.run(take())
     m = load_script('5b_calibrate_streams_pole.py')
+    # 5b stands alone: it does not read 5a
+    with open(m.__file__, encoding = 'utf-8') as fh:
+        assert 'importlib' not in fh.read()
     argv = ['--store', str(tmp_path / 's.zarr'), '--no-gui']
     sel = [dict(name = 'dark6', chunks = 1)]
     monkeypatch.setattr(m, 'CALIBRATE', sel)

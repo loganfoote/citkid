@@ -26,11 +26,13 @@ by ``apply_stream_calibration`` from the run's raw streams, with its own
 store (same-store mode), so a DataSet keeps working when the store moves
 or is zipped.
 """
+import re
 import warnings
 import numpy as np
 import zarr
 
 from .. import daq_layout as dl
+from ..zarr_util import to_jsonable
 from .dataset import DataSet
 from .framework import plStep, find_pl_path
 
@@ -617,6 +619,79 @@ def plan_stream_datasets(root, selection):
             name += f"_{g['resonators']}"
         groups[name] = g
     return groups
+
+def calibration_group(root, selection, new, notes = None, which = None,
+                      method = 'theta'):
+    """
+    Return the ts_cal group for a choice of streams: the one named, the
+    latest one made with the same choice (and method), or a new one.
+
+    Parameters:
+    root (zarr.Group): the store root, writable.
+    selection (list of dict): the choice of streams (``CALIBRATE`` of
+        5a_calibrate_streams.py and 5b_calibrate_streams_pole.py).
+    new (bool): If True, start a new one (named ``which``, if given).
+    notes (str or None): notes saved with a new group (blank: none).
+        Default None.
+    which (int, str or None): the calibration to continue, by name or
+        index (2, '2' or 'ts_cal2'; ``daq_layout.find_calibration``),
+        which must have been made with ``selection``; a name no
+        calibration has starts a new one with it. Default None: the
+        latest made with ``selection``, else a new one without a name.
+    method (str): the calibration method, recorded on a new group
+        (attribute ``method``): 'theta' (default, 5a) or 'pole' (5b). A
+        group is only continued by the same method (groups without the
+        attribute are 'theta').
+
+    Returns:
+    cal (zarr.Group): the group.
+
+    Raises:
+    ValueError: if ``which`` is an index with ``new`` or of no group,
+        or names a group made with another choice of streams or method.
+    """
+    selection = to_jsonable(list(selection))
+    idxs = dl.list_indices(root, 'ts_cal')
+    name = None
+    if which is not None:
+        is_index = re.fullmatch(r'(?:ts_cal)?\d+', str(which).strip())
+        cal = None if new and not is_index else \
+            dl.find_calibration(root, which)
+        if cal is not None:
+            if new:
+                raise ValueError('give --new with a name, not an index')
+            if cal.attrs.get('selection') != selection:
+                raise ValueError(
+                    f'{cal.path} ({dl.calibration_name(cal)!r}) was made '
+                    'with another choice of streams: CALIBRATE = '
+                    f"{cal.attrs.get('selection')}")
+            if cal.attrs.get('method', 'theta') != method:
+                raise ValueError(
+                    f"{cal.path} was made with the "
+                    f"{cal.attrs.get('method', 'theta')!r} calibration, not "
+                    f'{method!r}: start a new one (--new)')
+            print(f'Continuing {cal.path} ({dl.calibration_name(cal)!r})')
+            return cal
+        if is_index:
+            raise ValueError(f'no ts_cal group {which!r}; the store has '
+                             f"{', '.join(f'ts_cal{i}' for i in idxs)}")
+        name = str(which).strip()
+    elif idxs and not new:
+        last = root[dl.set_name(idxs[-1], 'ts_cal')]
+        if last.attrs.get('selection') == selection and \
+                last.attrs.get('method', 'theta') == method:
+            print(f'Continuing {last.path} '
+                  f'({dl.calibration_name(last)!r})')
+            return last
+    attrs = dict(selection = selection, method = method)
+    if name is not None:
+        attrs['name'] = name
+    if notes and notes.strip():
+        attrs['notes'] = notes.strip()
+    cal, _ = dl.new_indexed_group(root, 'ts_cal', 'analysis',
+                                  attrs = attrs)
+    print(f'Calibrating into {cal.path} ({dl.calibration_name(cal)!r})')
+    return cal
 
 def calibrated_timestream(
     root, timestream, cal = None, tone_set = None, rows = None,

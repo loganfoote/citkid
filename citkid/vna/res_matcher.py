@@ -49,7 +49,7 @@ from ..qt_compat import (
     run_responsive,
 )
 from .match import match_nearest, match_sorted
-from .s21_filt import filter_mag, remove_linear_phase
+from .s21_filt import filter_mag, min_max_envelope, remove_linear_phase
 
 
 # ---------------------------------------------------------------------------
@@ -763,9 +763,8 @@ class ResMatcher:
         self._refresh_ds2_display_cache()
         self._update_ds2_offset_label()
         if hasattr(self, 'curve_overview_ds2'):
-            stride = max(1, len(self.f2) // 3000)
             self.curve_overview_ds2.setData(
-                self.f2_display[::stride], self.mag_db2[::stride]
+                *min_max_envelope(self.f2_display, self.mag_db2)
             )
             f_lo = float(min(self.f1[0], self.f2_display[0]))
             f_hi = float(max(self.f1[-1], self.f2_display[-1]))
@@ -1074,7 +1073,8 @@ class ResMatcher:
         self.plot_widget.nextRow()
 
         # ---- Overview navigator (row 1) ------------------------------------
-        # Downsampled full-range view with a draggable region showing zoom.
+        # Full-range view with a draggable region showing zoom. Each curve
+        # is the sweep's min/max envelope, so every dip shows its full depth
         self.plot_overview = self.plot_widget.addPlot(
             row=1, col=0, viewBox=CustomViewBox())
         self.plot_overview.setMaximumHeight(80)
@@ -1089,14 +1089,12 @@ class ResMatcher:
         self.plot_overview.setMenuEnabled(False)
         self.plot_overview.hideButtons()
 
-        _stride = max(1, len(self.f1) // 3000)
         self.curve_overview_ds1 = self.plot_overview.plot(
-            self.f1[::_stride], self.mag_db1[::_stride],
+            *min_max_envelope(self.f1, self.mag_db1),
             pen=pg.mkPen(color=(100, 180, 255, 120), width=1),
         )
-        _stride2 = max(1, len(self.f2) // 3000)
         self.curve_overview_ds2 = self.plot_overview.plot(
-            self.f2_display[::_stride2], self.mag_db2[::_stride2],
+            *min_max_envelope(self.f2_display, self.mag_db2),
             pen=pg.mkPen(color=(255, 140, 60, 120), width=1),
         )
 

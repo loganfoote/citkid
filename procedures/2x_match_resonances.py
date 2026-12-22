@@ -290,6 +290,8 @@ def main(args):
             del root[grp.path]
     if grp.path not in root:
         return None
+    # When the match was last saved (a changed match rebuilds the report)
+    grp.attrs['matched'] = dl._now()
     summary(grp)
     return grp.path
 

@@ -2,11 +2,50 @@
 S21 filtering utilities for VNA sweep data.
 
 Provides standalone functions for removing baseline drift from |S21|
-magnitude data, removing a linear phase trend, and finding resonance dips.
+magnitude data, removing a linear phase trend, finding resonance dips, and
+reducing a sweep to its min/max envelope for full-range overview plots.
 """
 
 import numpy as np
 from scipy.signal import butter, filtfilt, find_peaks
+
+
+def min_max_envelope(f, y, n_bins=4000):
+    """
+    Reduce a curve to its min/max envelope for drawing: the points are
+    split into ``n_bins`` equal runs, and each run gives two points, its
+    minimum and its maximum (in the order they occur), so the drawn line
+    reaches the full depth of every dip however narrow it is.
+
+    Parameters:
+    f (np.array): frequencies (or any x), sorted.
+    y (np.array): values, e.g. |S21| in dB. Non-finite values are skipped.
+    n_bins (int): number of runs. Default 4000 (about two per pixel
+        column of a wide window). A curve this short or shorter is
+        returned as is.
+
+    Returns:
+    f_env (np.array): x of the envelope points.
+    y_env (np.array): their values.
+    """
+    f = np.asarray(f)
+    y = np.asarray(y, dtype=float)
+    n = len(y)
+    if n <= 2 * n_bins:
+        return f, y
+    edges = np.linspace(0, n, n_bins + 1).astype(int)
+    starts = edges[:-1]
+    # Non-finite values never win the min or the max
+    lo_y = np.where(np.isfinite(y), y, np.inf)
+    hi_y = np.where(np.isfinite(y), y, -np.inf)
+    i_min = np.empty(n_bins, dtype=int)
+    i_max = np.empty(n_bins, dtype=int)
+    for b, (a, e) in enumerate(zip(starts, edges[1:])):
+        i_min[b] = a + int(np.argmin(lo_y[a:e]))
+        i_max[b] = a + int(np.argmax(hi_y[a:e]))
+    # Each run's two points in the order they occur along x
+    idx = np.sort(np.stack([i_min, i_max], axis=1), axis=1).ravel()
+    return f[idx], y[idx]
 
 
 def highpass_s21(f, mag_db, cutoff_mhz=10.0):

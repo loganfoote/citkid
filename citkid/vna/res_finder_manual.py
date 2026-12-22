@@ -22,7 +22,7 @@ from ..qt_compat import (
     responsive_busy,
     run_responsive,
 )
-from .s21_filt import remove_linear_phase
+from .s21_filt import min_max_envelope, remove_linear_phase
 
 # Resonance marker styles, cycled so that adjacent markers always differ:
 # (color, line style)
@@ -464,12 +464,12 @@ class ManualResFinder(QtCore.QObject):
         self.plot_overview.setMenuEnabled(False)
         self.plot_overview.hideButtons()
 
-        # Every dip shows: each pixel column keeps its min and max
-        overview_curve = self.plot_overview.plot(
-            self.f, self.mag_db,
+        # The sweep's min/max envelope: every dip shows its full depth,
+        # whatever the window's width
+        self.plot_overview.plot(
+            *min_max_envelope(self.f, self.mag_db),
             pen = pg.mkPen(color = (100, 200, 255, 120), width = 1),
         )
-        overview_curve.setDownsampling(auto = True, method = 'peak')
 
         self._overview_region = pg.LinearRegionItem(
             values = [float(self.f[0]), float(self.f[-1])],

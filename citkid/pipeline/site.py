@@ -559,7 +559,7 @@ def store_newest(root):
     newest (str): the latest ``created`` attribute ('YYYY-MM-DD
         HH:MM:SS'), or '' if none.
     """
-    stamps = ('created', 'tau_refit', 'notes_updated')
+    stamps = ('created', 'tau_refit', 'notes_updated', 'matched')
     times = [str(_attr(root, key, '')) for key in stamps]
     for name in root.group_keys():
         g = root[name]
@@ -611,6 +611,27 @@ def inventory(root):
             report = _attr(fit, 'report', '') if fit is not None else '',
             in_report = dl.in_report(g)))
     inv['sweeps'] = sweeps
+    matches = []
+    for m in dl.list_indices(root, 'res_match'):
+        g = root[dl.set_name(m, 'res_match')]
+        complete = all(k in g for k in ('group_ids1', 'group_ids2'))
+        item = dict(m = m, path = g.path, created = _attr(g, 'created', ''),
+                    notes = _attr(g, 'notes', ''), in_report = dl.in_report(g),
+                    sweep = _attr(g, 'sweep'),
+                    other_store = _attr(g, 'other_store', ''),
+                    other_device = _attr(g, 'other_device', ''),
+                    other_cooldown = _attr(g, 'other_cooldown', ''),
+                    other_sweep = _attr(g, 'other_sweep'),
+                    complete = complete)
+        if complete:
+            g1, g2 = g['group_ids1'][:], g['group_ids2'][:]
+            ids = np.union1d(g1, g2)
+            item.update(n_this = int(len(g1)), n_other = int(len(g2)),
+                        n_one_to_one = int(sum(
+                            np.sum(g1 == i) == 1 and np.sum(g2 == i) == 1
+                            for i in ids)))
+        matches.append(item)
+    inv['res_matches'] = matches
     tunings = []
     for k in dl.list_indices(root, 'tune'):
         t = root[dl.set_name(k, 'tune')]
@@ -772,11 +793,6 @@ def inventory(root):
         item.update(rate_flag = bool(src and src.get('rate_flag')),
                     rate_median = None if src is None
                     else src.get('rate_median'))
-        src = next((p for p in inv['photons']
-                    if p['path'] == item['photons']), None)
-        item.update(rate_flag = bool(src and src.get('rate_flag')),
-                    rate_median = None if src is None
-                    else src.get('rate_median'))
         if item['complete']:
             nep = np.asarray(g['nep_hist_target'][:], float)
             bad = np.asarray(g['bad'][:], bool)
@@ -800,7 +816,9 @@ def inventory(root):
                     notes = _attr(g, 'notes', ''), name = _attr(g, 'name'),
                     timestreams = _attr(g, 'timestreams', []),
                     settings = _attr(g, 'settings', {}), complete = complete,
-                    n_timestreams = len(names))
+                    n_timestreams = len(names),
+                    calibrations = sorted({str(_attr(g[n], 'calibration'))
+                                           for n in names}))
         if complete:
             item['description'] = psds.describe_group(g)
         groups.append(item)
@@ -824,6 +842,18 @@ def inventory(root):
     for c in inv['calibrations']:
         c['warning'] = ' '.join(w for w in (c['warning'],
                                             calibration_warning(c)) if w)
+    # The results made from a calibration carry its warning too
+    for kind in ('photons', 'hee'):
+        for it in inv[kind]:
+            it['cal_warning'] = used_calibration_warning(
+                inv, [it.get('calibration')])
+    for it in inv['nep_photons']:
+        src = next((p for p in inv['photons']
+                    if p['path'] == it['photons']), {})
+        it['cal_warning'] = src.get('cal_warning', '')
+    for it in inv['psds']:
+        it['cal_warning'] = used_calibration_warning(
+            inv, it.get('calibrations', []))
     return dl.to_jsonable(inv)
 
 CAL_5A_WARNING = (
@@ -838,8 +868,6 @@ CAL_COMPRESSED_WARNING = (
     '5-15 % compression gave Sxx 10-35 % and photon pulse heights 5-25 % '
     'wrong. Treat Sxx, pulse heights and everything derived from this '
     'calibration as possibly unreliable.')
-DEVICE_5A_WARNING = 'Some stream calibrations here were made with 5a'
-DEVICE_COMPRESSED_WARNING = ('some were made with a compressed readout')
 
 def _uncertain(cal):
     """
@@ -870,10 +898,46 @@ def calibration_warning(cal):
     return ' '.join(w for w, on in ((CAL_COMPRESSED_WARNING, compressed),
                                     (CAL_5A_WARNING, is_5a)) if on)
 
+def _item_warning(it):
+    """
+    Join an item's own warning and its calibration warning.
+
+    Parameters:
+    it (dict): an ``inventory`` item (``warning``, ``cal_warning``).
+
+    Returns:
+    text (str): the warning, '' if none.
+    """
+    return ' '.join(w for w in (it.get('warning'), it.get('cal_warning'))
+                    if w)
+
+def used_calibration_warning(inv, paths):
+    """
+    Write the warning a result carries for the stream calibrations it
+    was made from (``calibration_warning`` of each, naming it).
+
+    Parameters:
+    inv (dict): ``inventory`` output (its ``calibrations``).
+    paths (list of str): the calibrations used, e.g. ['ts_cal0'] (a path
+        inside one, e.g. 'ts_cal0/set0', counts as it; None is skipped).
+
+    Returns:
+    text (str): the warning, '' if none.
+    """
+    by_path = {c['path']: c for c in inv.get('calibrations', [])}
+    out = []
+    for p in dict.fromkeys(str(p).split('/')[0] for p in paths if p):
+        c = by_path.get(p)
+        w = calibration_warning(c) if c is not None else ''
+        if w:
+            out.append(f'Made from {p}: {w}')
+    return ' '.join(out)
+
 def device_calibration_warning(inv):
     """
     Write the device page's warning when a reported stream calibration was
-    made with 5a or with a compressed readout.
+    made with a compressed readout. (A 5a calibration is warned about
+    only in the sections that use it.)
 
     Parameters:
     inv (dict): ``inventory`` output.
@@ -881,20 +945,11 @@ def device_calibration_warning(inv):
     Returns:
     text (str): the warning, '' if none.
     """
-    flags = [_uncertain(c) for c in inv.get('calibrations', [])
-             if c.get('in_report', True)]
-    is_5a = any(f[0] for f in flags)
-    compressed = any(f[1] for f in flags)
-    if not (is_5a or compressed):
+    if not any(_uncertain(c)[1] for c in inv.get('calibrations', [])
+               if c.get('in_report', True)):
         return ''
-    if is_5a and compressed:
-        head = f'{DEVICE_5A_WARNING}, and {DEVICE_COMPRESSED_WARNING}'
-    elif is_5a:
-        head = DEVICE_5A_WARNING
-    else:
-        head = 'Some stream calibrations here were made with a ' \
-            'compressed readout'
-    return head + ': results derived from them may be unreliable (see ' \
+    return 'Some stream calibrations here were made with a compressed ' \
+        'readout: results derived from them may be unreliable (see ' \
         'Stream calibrations).'
 
 ################################################################################
@@ -1127,6 +1182,22 @@ class DeviceData:
         self.psd_groups = [root[g['path']] for g in inv['psds']
                            if g['complete']]
         self.marks = dl.tone_marks(root)
+        # The resonance matches (match_report.match_table), newest last;
+        # those made on a resonator list the tunings use also give the
+        # resonator table and pages their rows
+        from . import match_report as mr
+        tuned = {str(tune.attrs.get('resonators'))
+                 for tune, _ in self.tunings}
+        self.matches, self.match_views = [], []
+        for it in inv.get('res_matches', []):
+            if not it['complete'] or not it.get('in_report', True):
+                continue
+            grp = root[it['path']]
+            table = mr.match_table(root, grp)
+            self.matches.append((grp, table))
+            if str(grp.attrs.get('resonators')) in tuned:
+                self.match_views.append((grp.basename,
+                                         mr.resonator_view(table)))
 
     def res_idxs(self):
         """
@@ -1153,8 +1224,8 @@ def resonator_rows(data, r):
 
     Returns:
     sections (list of tuple): (title, pd.DataFrame) per step that has
-        the resonator: 'VNA fit', 'Tuning', 'Photons', 'High-energy events',
-        'Noise', 'Marks'.
+        the resonator: 'VNA fit', 'Resonance match', 'Tuning', 'Photons',
+        'High-energy events', 'Noise', 'Marks'.
     """
     out = []
     for k, table in sorted(data.vna_tables.items()):
@@ -1162,6 +1233,11 @@ def resonator_rows(data, r):
         if len(row):
             out.append((f'VNA fit (vna{k})', row.assign(
                 sweep = f'vna{k}').reset_index(drop = True)))
+    rows = [view.loc[[r]].assign(match_group = name)
+            for name, view in data.match_views if r in view.index]
+    if rows:
+        out.append(('Resonance match', pd.concat(rows).reset_index(
+            drop = True)))
     rows = []
     for tune, table in data.tunings:
         row = table[table['res_idx'] == r]
@@ -1413,7 +1489,10 @@ def resonator_summary(data, sxx_run = None):
         ``tone_set``, ``power_dbm``, ``Qr``, ``Qc``, ``Qi``, ``a_nl`` (the
         latest stream calibration's IQ fit, if any), ``photon_tau_us``,
         ``photon_height``, ``photon_rate``, ``hee_tau_us``,
-        ``sxx_cn_10hz``, ``sfactor_10hz``, ``marks``.
+        ``sxx_cn_10hz``, ``sfactor_10hz``, from the latest resonance
+        match on the tunings' resonator list ``match``,
+        ``matched_with``, ``df_f``, ``Qi_ratio``, ``Qc_ratio``
+        (``match_report.resonator_view``), and ``marks``.
     """
     rows = {}
     for tune, table in data.tunings:
@@ -1467,6 +1546,16 @@ def resonator_summary(data, sxx_run = None):
             if int(r) in rows:
                 rows[int(r)][f'sxx_cn_{f_reduced[j]:g}hz'] = sxx[i]
                 rows[int(r)][f'sfactor_{f_reduced[j]:g}hz'] = sf[i]
+    # The latest resonance match on the tunings' resonator list
+    if data.match_views:
+        name, view = data.match_views[-1]
+        for r, rec in rows.items():
+            if r in view.index:
+                v = view.loc[r]
+                rec.update(match = v['match'],
+                           matched_with = v['matched_with'], df_f = v['df_f'],
+                           Qi_ratio = v['Qi_ratio'],
+                           Qc_ratio = v['Qc_ratio'])
     for r, rec in rows.items():
         marks = data.marks.get(r) or data.marks.get(str(r)) or []
         rec['marks'] = '; '.join(f"{e.get('kind')}: {e.get('text', '')}"
@@ -1762,8 +1851,9 @@ def versions_html(key, items, attachments = None):
     key (str): section id.
     items (list of dict): per version, newest first: ``label``,
         ``notes``, ``text`` (shown in a pre), ``figures`` (list of
-        relative paths), ``path`` (store path), ``files`` (list of
-        (label, relative path) links).
+        relative paths), ``html`` (HTML shown after the figures, such
+        as a table; optional), ``path`` (store path), ``files`` (list
+        of (label, relative path) links).
     attachments (dict or None): ``load_attachments`` output; each
         version's attachments (by its store path) are linked. Default
         None.
@@ -1793,6 +1883,8 @@ def versions_html(key, items, attachments = None):
             parts.append(f'<pre>{_esc(it["text"])}</pre>')
         for fig in it.get('figures', []):
             parts.append(f'<p><img class="figure" src="{_esc(fig)}"></p>')
+        if it.get('html'):
+            parts.append(it['html'])
         if it.get('files'):
             parts.append('<p class="small">' + ' | '.join(
                 f'<a href="{_esc(p)}">{_esc(label)}</a>'
@@ -1867,6 +1959,16 @@ def _taken_table(inv, attachments = None):
                             if s.get('amplitude') is not None else '')
                          + setup_note(s.get('readout') or s.get('setup'),
                                       base)))
+    for it in inv.get('res_matches', []):
+        rows.append(dict(
+            kind = 'Resonance match', path = it['path'],
+            created = it['created'], name = '', notes = it['notes'],
+            details = (f"{it['sweep']} against vna{it['other_sweep']} of "
+                       + (f"{it['other_device']} {it['other_cooldown']}"
+                          if it['other_store'] else 'this store')
+                       + (f": {it['n_one_to_one']} one-to-one of "
+                          f"{it['n_this']} and {it['n_other']}"
+                          if it['complete'] else ': saved incompletely'))))
     for t in inv['tunings']:
         rows.append(dict(kind = 'Tuning', path = t['path'],
                          created = t['created'], name = '', notes = t['notes'],
@@ -1954,6 +2056,7 @@ def _taken_items(inv):
     items = []
     for s in inv['sweeps']:
         items.append(s)
+    items.extend(inv.get('res_matches', []))
     for t in inv['tunings']:
         items.append(t)
         items.extend(t['cal_sweeps'])
@@ -2187,6 +2290,71 @@ def store_location(root):
     """
     path = getattr(root.store, 'root', None)
     return '' if path is None else str(path)
+
+def match_items(root, inv, out_dir, dpi = FIG_DPI, tables = None):
+    """
+    Write the figures and tables of the store's resonance matches
+    (``match_report``) and describe them for the device page, newest
+    first. The other device's page is linked when the site has it.
+
+    Parameters:
+    root (zarr.Group): the store root.
+    inv (dict): ``inventory`` output.
+    out_dir (str): the device's folder in the site.
+    dpi (int): figure resolution. Default ``FIG_DPI``.
+    tables (dict or None): ``match_report.match_table`` per group path,
+        already made (``DeviceData.matches``). Default None (made here).
+
+    Returns:
+    items (list of dict): ``versions_html`` items.
+    """
+    import matplotlib
+    from . import match_report as mr
+    device = inv['device']
+    fig_dir, data_dir = os.path.join(out_dir, 'figures'), \
+        os.path.join(out_dir, 'data')
+    items = []
+    for it in reversed(inv.get('res_matches', [])):
+        label = f"res_match{it['m']} ({it['created']})"
+        if not it.get('in_report', True):
+            items.append(_left_out(label, it['notes'], it['path']))
+            continue
+        if not it['complete']:
+            items.append(dict(label = label, notes = it['notes'],
+                              path = it['path'],
+                              text = 'saved incompletely (the matcher '
+                              'window was not closed normally)'))
+            continue
+        backend = matplotlib.get_backend()
+        matplotlib.use('Agg')
+        try:
+            paths, _, text = mr.export_match_report(
+                root, root[it['path']], fig_dir,
+                f"{device}_res_match{it['m']}", dpi = dpi,
+                table = (tables or {}).get(it['path']))
+        finally:
+            if backend != matplotlib.get_backend():
+                matplotlib.use(backend)
+        csv = os.path.join(data_dir, os.path.basename(paths['csv']))
+        os.replace(paths['csv'], csv)
+        files = [('per-resonance CSV', _rel(csv, out_dir))]
+        if it['other_store'] and it['other_cooldown'] and \
+                it['other_device']:
+            # The other device's page, if this site has it
+            site_root = os.path.dirname(os.path.dirname(out_dir))
+            page = os.path.join(site_root, str(it['other_cooldown']),
+                                str(it['other_device']), 'index.html')
+            if os.path.exists(page):
+                files.insert(0, (f"{it['other_device']} "
+                                 f"({it['other_cooldown']}) report",
+                                 _rel(page, out_dir)))
+        items.append(dict(
+            label = label, notes = it['notes'], path = it['path'],
+            text = text,
+            figures = [_rel(paths['changes'], out_dir),
+                       _rel(paths['quality'], out_dir)],
+            files = files))
+    return items
 
 def _write_res_pages(store, inv, res_idxs, all_res_idxs, out_dir):
     """
@@ -2423,6 +2591,12 @@ def build_device(root, out_root, force = False, dpi = FIG_DPI,
                          ('sweep info', _rel(p['info'], out_dir))]))
     body.append(section_html('VNA sweeps', versions_html('vna', items,
                                                           attachments)))
+    if inv.get('res_matches'):
+        body.append(section_html('Resonance matches', versions_html(
+            'res_match', match_items(
+                root, inv, out_dir, dpi, tables = {
+                    g.path: t for g, t in data.matches}),
+            attachments)))
     items = []
     for t in reversed(inv['tunings']):
         name = t['path'].split('/')[-1]
@@ -2498,6 +2672,7 @@ def build_device(root, out_root, force = False, dpi = FIG_DPI,
             items.append(dict(
                 label = f"{it['name']} ({it['created']})",
                 notes = it['notes'], path = it['path'], figures = figs,
+                warning = _item_warning(it),
                 text = f"run {it['run']} ({it['run_name']}), tone set "
                 f"{it['tone_set']}, calibration {it['calibration']}; "
                 f"{it.get('n_tones')} tones, {it.get('n_bad')} marked bad; "
@@ -2527,6 +2702,7 @@ def build_device(root, out_root, force = False, dpi = FIG_DPI,
             label = f"{it['name']} ({it['created']})",
             notes = it['notes'], path = it['path'],
             figures = [_rel(ts_paths[key], out_dir)],
+            warning = _item_warning(it),
             text = f"from {it['photons']} (run {it['run']}, "
             f"{it['run_name']}): {it['wavelength_nm']} nm photons"
             + ('' if npx.same_wavelength(it['wavelength_nm'],
@@ -2559,6 +2735,7 @@ def build_device(root, out_root, force = False, dpi = FIG_DPI,
             label = f"ts_psd{g['p']} {g.get('name') or ''} ({g['created']})",
             notes = g['notes'], path = g['path'],
             figures = [_rel(ts_paths[key], out_dir)],
+            warning = _item_warning(g),
             text = g.get('description', ''),
             files = [('per-tone CSV', _rel(ts_paths[key + '_csv'], out_dir)),
                      ('spectra CSV',
@@ -2585,6 +2762,9 @@ def build_device(root, out_root, force = False, dpi = FIG_DPI,
         + (f'; Sxx and s-factor from run {_esc(str(sxx_run))} where it '
            'has them, else the latest spectra' if sxx_run is not None
            else '; Sxx and s-factor from the latest spectra of each tone')
+        + (f'; match to matched_with: {_esc(data.match_views[-1][0])} '
+           '(Resonance matches; df_f and the ratios are this sweep '
+           'against the other)' if data.match_views else '')
         + '</p>'
         + table_html(summary, links = links, table_id = 'resonators'),
         open_ = False, filter_table = 'resonators'))

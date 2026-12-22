@@ -440,7 +440,7 @@ re-measure.
 | `CALIBRATE`, `CALIBRATION_NAME`, `F_AVG`, `INTERACTIVE` | As 5a |
 | `PARAMS` | As 5a; the parameters are `pole_decision` (every row's default decision: 0 auto, 1 single, 2 to 4 that many resonances, -1 reject, -2 keep) and `pole_max_extra` (most unlisted resonances searched for, default 0: on real sweeps an extra pole was nearly always one line split in two, so mark a real double by hand) |
 | `USE_TONES` | Tell the fit every row's tones, so a neighbor with its own tone is recognized (`driven_neighbor`) |
-| `COMPRESSED` | The readout amplifier was compressing. The pole inversion can't tell compression from the resonator's nonlinearity, and no flag catches it (in simulation, 5–15% compression gave Sxx 10–35% and photon pulse heights 5–25% wrong; 5a was worse still). True: the calibration is marked `compressed`, and the report warns on it and at the top of the device page, as it does for every 5a calibration. To use 5a instead, run 5a |
+| `COMPRESSED` | The readout amplifier was compressing. The pole inversion can't tell compression from the resonator's nonlinearity, and no flag catches it (in simulation, 5–15% compression gave Sxx 10–35% and photon pulse heights 5–25% wrong; 5a was worse still). True: the calibration is marked `compressed`, and the report warns on it, on every result made from it, and at the top of the device page. A 5a calibration gets the same warning on it and on its results, but not at the top of the page. To use 5a instead, run 5a |
 
 ## Command line
 

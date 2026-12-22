@@ -14,9 +14,37 @@ import numpy as np
 import pytest
 
 from citkid.vna.s21_filt import (
-    filter_mag, find_res_dips, highpass_s21, polynomial_baseline,
-    remove_linear_phase,
+    filter_mag, find_res_dips, highpass_s21, min_max_envelope,
+    polynomial_baseline, remove_linear_phase,
 )
+
+
+def test_min_max_envelope_keeps_every_dip():
+    """
+    Single-point dips, far narrower than a bin, keep their full depth;
+    the points stay in x order; NaNs are skipped; short curves pass
+    through unchanged.
+    """
+    rng = np.random.default_rng(0)
+    n = 1_000_003
+    f = np.linspace(1e9, 2e9, n)
+    y = rng.normal(0., 0.1, n)
+    dips = rng.choice(n, 300, replace=False)
+    y[dips] = -20. - rng.uniform(0., 10., len(dips))
+    y[5] = np.nan
+    fe, ye = min_max_envelope(f, y, n_bins=2000)
+    assert len(fe) == 4000 and np.all(np.diff(fe) >= 0)
+    assert np.all(np.isfinite(ye))
+    # Each bin holding a dip reaches that bin's deepest point
+    bins = np.linspace(0, n, 2001).astype(int)
+    for b in np.unique(np.searchsorted(bins, dips, side='right') - 1):
+        a, e = bins[b], bins[b + 1]
+        assert np.nanmin(y[a:e]) in ye
+    assert ye.min() == np.nanmin(y)
+    # A plain stride would miss most of them
+    assert np.sum(y[::n // 4000] < -10) < 10
+    fs, _ = min_max_envelope(f[:100], y[:100], n_bins=2000)
+    assert len(fs) == 100
 
 
 # ---------------------------------------------------------------------------

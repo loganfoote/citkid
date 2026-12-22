@@ -45,9 +45,40 @@ every item names by path.
 | `<cooldown>/<device>/res/res<r>.html` | One per resonator: its IQ loop at the chosen power, calibration sweep, mean photon and HEE pulses, and spectra; its numbers from every step and result |
 | `<cooldown>/<device>/figures/`, `data/` | The figures (PNG) and tables (CSV) |
 | `<cooldown>/<device>/notes.md` | Written by hand; shown at the top of the device page and never overwritten |
-| warnings | The `warning` attribute of the store (a red box at the top of the device page) or of an item (a red box above its notes), set in the store browser's Notes tab under the notes: for what the reader must not miss, apart from the notes |
+| warnings | The `warning` attribute of the store (a red box at the top of the device page) or of an item (a red box above its notes), set in the store browser's Notes tab under the notes: for what the reader must not miss, apart from the notes. A stream calibration made with 5a, or marked compressed, also gets a red box. So does each photon, HEE, NEP-from-photons and noise result made from that calibration. Only a compressed calibration also warns at the top of the page |
 | `<cooldown>/<device>/attachments/` | Files attached in the store browser, by item, linked from the page |
 | `<cooldown>/<device>/comments.json` | Comments added on the served site (a form at the top of the device page, name and text; each comment has edit and delete links); the top page shows their count and the latest one. Never written by the build, kept on overwrite |
+
+## Resonance matches
+
+A resonance match (`res_match{m}`, from `2x_match_resonances.py`) gets
+its own section after the VNA sweeps, one version per match, newest
+first:
+
+- **Text:** how many resonances matched one to one (and what share of
+  each sweep that is), how many groups were 2:1, 1:2 or other, how many
+  were only in one sweep, how many were flagged ambiguous, the
+  matcher's frequency offset, and the medians and 16–84% ranges of the
+  frequency shift and of the Qi and Qc ratios.
+- **Changes figure:** the fractional frequency shift df/f and the Qi and
+  Qc ratios (this sweep over the other) of the one-to-one pairs against
+  frequency, with their histograms. A bottom strip shows the
+  resonances not matched one to one.
+- **Quality figure:** Qi and Qc of this sweep against the other, and
+  how far each change is from zero in units of the two fits' errors
+  (the pull), next to what fit noise alone would give.
+- **Files:** a CSV with one row per resonance, and a link to the other
+  device's page when the site has it.
+
+The other store is opened from its saved path. If that fails, it is
+looked for under the same name in the other cooldown's folder beside
+this store. If neither works, the other sweep's fit values are blank.
+
+The section has no table. For a match made on the resonator list the
+tunings use, each resonator's match is in the resonator table instead
+(`match`, `matched_with` (the other sweep's res_idx), `df_f`,
+`Qi_ratio`, `Qc_ratio`, from the newest such match). Each resonator's
+page has a Resonance match table, with both sweeps' fr, Qi and Qc.
 
 Each section of the device page folds (click its heading); the
 resonator and tone-mark tables start folded, with a filter box. A

@@ -148,8 +148,9 @@ def test_warning_and_rate_flag_html():
 
 def test_calibration_warnings_for_5a_and_compression():
     """Every 5a calibration warns, and so does one marked compressed; a
-    plain pole-inversion one does not; the device page warns when a
-    reported calibration does."""
+    plain pole-inversion one does not; the device page warns only when a
+    reported calibration was compressed (a 5a one is warned about in the
+    sections made from it)."""
     from citkid.pipeline import site
     assert site.calibration_warning(dict(method = 'pole')) == ''
     w = site.calibration_warning(dict(method = 'theta'))
@@ -167,8 +168,15 @@ def test_calibration_warnings_for_5a_and_compression():
     inv['calibrations'].append(dict(method = 'pole', compressed = True))
     assert 'compressed readout:' in dev(inv) and '5a' not in dev(inv)
     inv['calibrations'].append(dict(method = 'theta'))
-    assert 'made with 5a, and some' in dev(inv)
-    assert 'made with 5a:' in dev(dict(calibrations = [{}]))
+    assert '5a' not in dev(inv)
+    assert dev(dict(calibrations = [{}])) == ''
+    # A result names the calibrations it was made from that warn
+    inv = dict(calibrations = [dict(path = 'ts_cal0', method = 'pole'),
+                               dict(path = 'ts_cal1', method = 'theta')])
+    used = site.used_calibration_warning
+    assert used(inv, ['ts_cal0', None]) == ''
+    assert used(inv, ['ts_cal1/set0', 'ts_cal1', 'ts_cal0']) == \
+        'Made from ts_cal1: ' + w
 
 
 def test_readout_tables(tmp_path):
