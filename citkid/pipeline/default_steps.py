@@ -211,7 +211,8 @@ default_analysis_steps =\
 
  ('fit_pole', poleinv.fit_pole_step,
   ['ff', 'zf_rmv', 'ft', 'fres', 'fres_all', 'pole_tones', 'pole_tones_ts',
-   'pole_decision', 'pole_max_extra'],
+   'pole_decision', 'pole_max_extra', 'pole_fit_span_lw', 'pole_fit_lo',
+   'pole_fit_hi', 'pole_correct'],
   ['pole_res', 'pole_bg', 'pole_target', 'pole_status', 'pole_flags',
    'pole_info', 'circ_radius', 'pole_corr'], 'per-row'),
 

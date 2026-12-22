@@ -50,10 +50,13 @@ Im x, and the curve beyond the sweep (q is held at its end values there);
 the correction makes the curve follow the sweep. In simulation it changes
 nothing where the model is right; on real sweeps it brought the sweep
 self-consistency from ~0.03 to ~0.01 linewidths. Its size near resonance is
-the ``lineshape`` flag. (A model-free spline of the sweep alone was tried
-and dropped: it cannot tell a dissipation step from a frequency step beyond
-first order, so it read 1-2.5 linewidth pulses ~13 % high, and it gets Im x
-wrong.)
+the ``lineshape`` flag. The pole model alone is still checked: a model that
+misses the sweep near resonance (``pole_misfit``) or overall (``nrmse``) is
+flagged, because the correction can follow a sweep the model misses
+entirely, and the calibration is then the correction, not the model. (A
+model-free spline of the sweep alone was tried and dropped: it cannot tell
+a dissipation step from a frequency step beyond first order, so it read
+1-2.5 linewidth pulses ~13 % high, and it gets Im x wrong.)
 
 Outputs per sample (``apply``)
 ------------------------------
@@ -77,7 +80,16 @@ A neighbor with its own readout tone within a few linewidths changes its
 nonlinear state, and the drive it sees, during the multitone sweep. The sweep
 then does not determine the fixed-tone map, so these rows are flagged
 (``driven_neighbor``) instead of trusted. Bifurcated rows (a > 4 sqrt(3) / 9)
-are rejected by default.
+are flagged; nothing is rejected automatically (a row that cannot be
+recovered is marked bad by hand).
+
+Fit window
+----------
+By default the whole fine sweep is fitted, most of it off resonance. With
+``fit_span_lw`` (``pole_fit_span_lw``) only the sweep within that many
+linewidths of the tone is used, for the model, the
+lineshape correction and the checks; a neighbor beyond the window is then
+neither fitted nor taken in by the correction.
 """
 import warnings
 import numpy as np
@@ -98,7 +110,11 @@ INFO_COLS = ('n_listed', 'n_extra', 'nrmse', 'sweep_inv_err', 'chi2_single',
 FLAG_NAMES = ('fit_failed', 'nrmse', 'fr_in_sweep', 'span_linewidths',
               'bifurcated', 'a_near_bif', 'phi', 'tone_linewidths',
               'sweep_inv_err', 'extra_resonance', 'double_ambiguous',
-              'driven_neighbor', 'lineshape')
+              'driven_neighbor', 'lineshape', 'multi_resonance',
+              'pole_misfit')
+# largest miss of the pole model alone (no correction) within 2 linewidths
+# of the resonance, as a fraction of the loop diameter, that is not flagged
+POLE_MISFIT_MAX = 0.1
 # Lineshape correction table: NQ points of (u, Re q, Im q), u = (f - ft) / lw
 NQ = 256
 CORR_COLS = ('u', 'q_re', 'q_im')
@@ -702,10 +718,10 @@ def decision_code(decision):
 
     Parameters:
     decision (str or int): 'auto', 'single', 'two', 'three', 'four',
-        'reject', 'keep', an int count (2-4), or a code.
+        'reject', 'keep', an int count (1 to ``NMAX``), or a code.
 
     Returns:
-    code (int): 0 auto, 1 single, 2-4 that many resonances, -1 reject,
+    code (int): 0 auto, 1 single, 2-NMAX that many resonances, -1 reject,
         -2 keep (auto, but never rejected automatically).
     """
     if isinstance(decision, str):
@@ -716,7 +732,7 @@ def decision_code(decision):
 def calibrate(ff, zf_rmv, ft, fres_all = (), ft_sweep = None, tones = None,
               tones_ts = None, decision = 'auto', max_extra = 0,
               known_margin_lw = 3., fit_a = True, thr = None,
-              correct = True, fit_span_lw = None):
+              correct = True, fit_span_lw = None, fit_range = None):
     """
     Calibrate one row: fit the gain-removed fine sweep with the target and
     any listed or unlisted resonances near it, then check the result.
@@ -740,11 +756,13 @@ def calibrate(ff, zf_rmv, ft, fres_all = (), ft_sweep = None, tones = None,
         nonlinear state from it, and is a "driven neighbor".
     tones_ts (array-like or None): the timestream tones of the same rows,
         in the order of ``tones``. None: as ``tones``.
-    decision (str or int): see ``decision_code``. 'single' fits the target
-        only; a count forces that many resonances (listed first, then the
-        best unlisted candidates, accepted or not), e.g. to mark a row as
-        double; 'reject' marks the row rejected; 'keep' does not reject a
-        bifurcated row.
+    decision (str or int): see ``decision_code``. 'single' (1) fits the
+        target only; a count n >= 2 (up to ``NMAX``) fits exactly that
+        many resonances: the n - 1 listed neighbors closest to the tone
+        first, then the best unlisted candidates, accepted or not (fewer
+        only if a fit fails). The review window sets a count. ('reject',
+        stored by older versions, marks the row rejected; 'keep' is
+        auto.)
     max_extra (int): most unlisted resonances searched for (auto). Default
         0: on real sweeps an extra pole was nearly always one line split in
         two to absorb a lineshape the model misses, which the lineshape
@@ -755,10 +773,18 @@ def calibrate(ff, zf_rmv, ft, fres_all = (), ft_sweep = None, tones = None,
     thr (dict or None): thresholds for accepting unlisted resonances
         (``_accept_extra``).
     correct (bool): fit the lineshape correction (``fit_correction``).
-    fit_span_lw (float or None): fit the model only within this many
-        linewidths beyond the resonance and the tone (from a first fit of
-        the whole sweep); the lineshape correction and the checks still use
-        the whole sweep. None: the whole sweep.
+    fit_span_lw (float or None): fit only within this many linewidths
+        of the tone (the fit window; the linewidth
+        from a first fit of the whole sweep). The model, the lineshape
+        correction (held at its end values outside, so it cannot take in
+        a neighbor beyond the window) and the checks all use the window
+        only; listed neighbors are those in or near it. None or <= 0
+        (default): the whole sweep. The window is the correction table's
+        range (``fit_window``).
+    fit_range (tuple or None): (lo, hi), Hz: fit only the sweep in this
+        range, e.g. one drawn by hand, in place of ``fit_span_lw``. Used
+        as ``fit_span_lw`` is (model, correction and checks). None, or a
+        range with fewer than 30 points: not used.
 
     Returns:
     cal (dict): bg, res (list of dict, each with kind, tone, tone_ts),
@@ -785,20 +811,45 @@ def calibrate(ff, zf_rmv, ft, fres_all = (), ft_sweep = None, tones = None,
     notes = []
     sigma = sweep_noise(zr)
     p1 = fit_resonator(ff, zr, fit_a = fit_a)
-    # the whole sweep stays for the lineshape correction and the checks
-    ff_all, zr_all = ff, zr
-    if fit_span_lw is not None and np.isfinite(fit_span_lw):
-        # fit the model over a narrower span around the resonance and the
-        # tone (where the timestream is); the correction still covers the
-        # whole sweep
-        lw_1 = p1['fr'] / p1['Qr']
-        lo = min(p1['fr'], ft) - fit_span_lw * lw_1
-        hi = max(p1['fr'], ft) + fit_span_lw * lw_1
-        win = (ff >= lo) & (ff <= hi)
-        if win.sum() >= 30 and win.sum() < len(ff):
-            ff, zr = ff[win], zr[win]
+    drawn = None
+    if fit_range is not None:
+        lo, hi = sorted(float(v) for v in fit_range)
+        drawn = (ff >= lo) & (ff <= hi)
+        if drawn.sum() < 30:
+            notes.append(f'fit range {lo:.0f}-{hi:.0f} Hz has '
+                         f'{drawn.sum()} points (< 30): not used')
+            drawn = None
+    if drawn is not None:
+        # the range given (e.g. drawn by hand) replaces the window
+        if drawn.sum() < len(ff):
+            notes.append(f'model fitted over {drawn.sum()} of {len(ff)} '
+                         'points (fit range given)')
+            ff, zr = ff[drawn], zr[drawn]
             mid, half = 0.5 * (ff[0] + ff[-1]), 0.5 * (ff[-1] - ff[0])
             p1 = fit_resonator(ff, zr, fit_a = fit_a)
+    elif fit_span_lw is not None and np.isfinite(fit_span_lw) and \
+            fit_span_lw > 0:
+        # fit over a narrower span around the tone (where the timestream is,
+        # on the resonance it reads): the off-resonance sweep and any
+        # neighbor beyond it are left out of the model, the correction and
+        # the checks. The whole-sweep fit may sit on a neighbor, or be
+        # pulled wide by one, so only its linewidth is used, and the
+        # window is sized again from each fit inside it until it stops
+        # shrinking
+        ff_all, zr_all = ff, zr
+        win = np.ones(len(ff), bool)
+        for _ in range(4):
+            lw_1 = p1['fr'] / p1['Qr']
+            lo, hi = ft - fit_span_lw * lw_1, ft + fit_span_lw * lw_1
+            new = (ff_all >= lo) & (ff_all <= hi)
+            if new.sum() < 30 or np.array_equal(new, win) or \
+                    new.sum() >= win.sum() and win.sum() < len(ff_all):
+                break
+            win = new
+            p1 = fit_resonator(ff_all[win], zr_all[win], fit_a = fit_a)
+        if win.sum() < len(ff_all):
+            ff, zr = ff_all[win], zr_all[win]
+            mid, half = 0.5 * (ff[0] + ff[-1]), 0.5 * (ff[-1] - ff[0])
             notes.append(f'model fitted over {win.sum()} of {len(win)} '
                          f'points (fit_span_lw = {fit_span_lw:g})')
     f_ref = p1['f_ref']
@@ -849,6 +900,10 @@ def calibrate(ff, zf_rmv, ft, fres_all = (), ft_sweep = None, tones = None,
         notes.append(f'{len(listed)} listed neighbors in the window: only '
                      f'the {MAX_LISTED} closest fitted')
         listed = sorted(listed, key = lambda x: abs(x - mid))[:MAX_LISTED]
+    if code >= 2 and len(listed) > code - 1:
+        # a count is exact: only the listed neighbors closest to the tone
+        # that fit in it
+        listed = sorted(listed, key = lambda x: abs(x - ft))[:code - 1]
     n_listed = 0
     if code != DECISIONS['single']:
         for fk in listed:
@@ -920,10 +975,16 @@ def calibrate(ff, zf_rmv, ft, fres_all = (), ft_sweep = None, tones = None,
     cal['corr'] = None
     if correct:
         try:
-            cal['corr'] = fit_correction(ff_all, zr_all, cal)
+            cal['corr'] = fit_correction(ff, zr, cal)
         except Exception as e:  # noqa: BLE001
             notes.append(f'lineshape correction failed: {e}')
-    flags = sweep_flags(ff_all, zr_all, ft, cal, info)
+    else:
+        # no correction: a table of zeros (changes nothing) over the
+        # points fitted, so the fit range is kept with the row
+        # (``fit_window``)
+        cal['corr'] = _zero_correction(ff, cal)
+        notes.append('lineshape correction off')
+    flags = sweep_flags(ff, zr, ft, cal, info)
     # an accepted unlisted pole more than a target linewidth outside the
     # sweep is kept (it absorbs background curvature) but is not a
     # resonance the row reads: note it only
@@ -943,15 +1004,44 @@ def calibrate(ff, zf_rmv, ft, fres_all = (), ft_sweep = None, tones = None,
     dn = [r for k, r in enumerate(res) if k != target
           and np.isfinite(r['tone']) and abs(r['fr'] - t['fr']) < 3 * lwt]
     flags['driven_neighbor'] = (len(dn), len(dn) > 0)
+    # any model with more than one resonance (listed, unlisted, forced or
+    # a background stand-in) gets a look
+    flags['multi_resonance'] = (len(res), len(res) > 1)
     cal['flags'] = flags
     if code == DECISIONS['reject']:
         notes.append('rejected by decision')
     cal['notes'] = notes
     bad = [k for k, (v, b) in flags.items() if b]
-    rejected = code == DECISIONS['reject'] or (
-        flags['bifurcated'][1] and code != DECISIONS['keep'])
+    # Nothing is rejected automatically (a bifurcated row is flagged): a
+    # row that cannot be recovered is marked bad by hand. 'reject' is only
+    # a stored decision from before
+    rejected = code == DECISIONS['reject']
     cal['status'] = 'rejected' if rejected else 'flagged' if bad else 'ok'
     return cal
+
+def fit_window(corr, ft, res, target):
+    """
+    The frequencies a row was fitted over: the lineshape correction
+    table's range (``calibrate``'s fit window, or the whole sweep). With
+    the correction off the table is zeros over the same range.
+
+    Parameters:
+    corr (np.array or None): the correction table (``to_table``).
+    ft (float): the tone, Hz.
+    res (np.array): ``pole_res`` of the row.
+    target (int): ``pole_target``.
+
+    Returns:
+    lo, hi (float): the window, Hz; NaN if the row has no table.
+    """
+    if corr is None or target < 0:
+        return np.nan, np.nan
+    corr = np.asarray(corr, float)
+    t = np.asarray(res, float)[int(target)]
+    if not (np.all(np.isfinite(corr)) and np.isfinite(t[:2]).all()):
+        return np.nan, np.nan
+    lw = t[0] / t[1]
+    return float(ft + lw * corr[0, 0]), float(ft + lw * corr[-1, 0])
 
 
 def target_params(cal, ft):
@@ -1013,6 +1103,24 @@ def fit_correction(ff, zr, cal):
     ug = np.linspace(u[0], u[-1], NQ)
     return np.c_[ug, make_smoothing_spline(u, q.real, w = w)(ug),
                  make_smoothing_spline(u, q.imag, w = w)(ug)]
+
+
+def _zero_correction(ff, cal):
+    """
+    A correction table of zeros over the sweep fitted (no correction,
+    but the fit range is kept: ``fit_window``).
+
+    Parameters:
+    ff (np.array): the frequencies fitted (ascending), Hz.
+    cal (dict): calibration so far (target, res, ft).
+
+    Returns:
+    table (np.array): (NQ, 3) as ``fit_correction``, q = 0.
+    """
+    t = cal['res'][cal['target']]
+    lw = t['fr'] / t['Qr']
+    ug = np.linspace((ff[0] - cal['ft']) / lw, (ff[-1] - cal['ft']) / lw, NQ)
+    return np.c_[ug, np.zeros(NQ), np.zeros(NQ)]
 
 
 def correction(table, u):
@@ -1137,9 +1245,19 @@ def sweep_flags(ff, zr, ft, cal, info):
     nrmse = float(np.sqrt(np.mean(np.abs(info['resid']) ** 2)
                           / np.mean(np.abs(zr) ** 2)))
     flags['fit_failed'] = (not info['success'], not info['success'])
-    # the model alone; with a lineshape correction its misfit is the
-    # lineshape flag's business instead
-    flags['nrmse'] = (nrmse, nrmse > 0.02 and not _has_corr(cal))
+    # the pole model alone, with or without a lineshape correction: the
+    # correction can follow a sweep the model misses entirely
+    flags['nrmse'] = (nrmse, nrmse > 0.02)
+    # largest miss of the pole model alone within 2 linewidths of the
+    # resonance, as a fraction of the loop diameter
+    near = np.abs(ff - t['fr']) < 2 * lw
+    if near.any():
+        zb = sweep_model(ff[near], cal, corrected = False)
+        diam = 2 * derived(t)['radius'] * abs(target_params(cal, ft)['g0'])
+        miss = float(np.max(np.abs(zr[near] - zb)) / max(diam, 1e-30))
+    else:
+        miss = np.nan
+    flags['pole_misfit'] = (miss, not (miss < POLE_MISFIT_MAX))
     # largest move of the curve by the lineshape correction within 2
     # linewidths of the resonance, as a fraction of the loop diameter
     if _has_corr(cal):
@@ -1260,8 +1378,29 @@ def _nan_table():
             np.full((NQ, len(CORR_COLS)), np.nan))
 
 
+def fit_range_param(lo, hi):
+    """
+    The fit range of the ``pole_fit_lo`` and ``pole_fit_hi`` parameters.
+
+    Parameters:
+    lo, hi (float or None): Hz; 0, None or NaN: not set.
+
+    Returns:
+    fit_range (tuple or None): (lo, hi), or None if either is not set.
+    """
+    try:
+        lo, hi = float(lo), float(hi)
+    except (TypeError, ValueError):
+        return None
+    if not (np.isfinite(lo) and np.isfinite(hi) and lo > 0 and hi > 0
+            and lo != hi):
+        return None
+    return (min(lo, hi), max(lo, hi))
+
+
 def fit_pole_step(ff, zf_rmv, ft, fres, fres_all, pole_tones, pole_tones_ts,
-                  pole_decision, pole_max_extra):
+                  pole_decision, pole_max_extra, pole_fit_span_lw = 0.,
+                  pole_fit_lo = 0., pole_fit_hi = 0., pole_correct = 1):
     """
     Pipeline step ``fit_pole``: ``calibrate`` one row, as fixed-size arrays
     (``to_table``).
@@ -1276,6 +1415,14 @@ def fit_pole_step(ff, zf_rmv, ft, fres, fres_all, pole_tones, pole_tones_ts,
         neighbors are then not recognized).
     pole_decision (int or str): see ``decision_code``.
     pole_max_extra (int): most unlisted resonances searched for.
+    pole_fit_span_lw (float or None): the fit window, linewidths of the
+        tone (``calibrate``'s ``fit_span_lw``). 0 or None (default): the
+        whole sweep.
+    pole_fit_lo, pole_fit_hi (float): a fit range drawn by hand, Hz
+        (``calibrate``'s ``fit_range``), used in place of the window when
+        both are set (> 0). Default 0: none.
+    pole_correct (int or bool): fit the lineshape correction (default 1);
+        0: the pole model alone.
 
     Returns:
     pole_res, pole_bg, pole_target, pole_status, pole_flags, pole_info,
@@ -1296,8 +1443,29 @@ def fit_pole_step(ff, zf_rmv, ft, fres, fres_all, pole_tones, pole_tones_ts,
                     float(ft), fres_all, ft_sweep = float(fres),
                     tones = tones, tones_ts = tones_ts,
                     decision = pole_decision,
-                    max_extra = int(pole_max_extra))
+                    max_extra = int(pole_max_extra),
+                    fit_span_lw = None if pole_fit_span_lw is None
+                    else float(pole_fit_span_lw),
+                    fit_range = fit_range_param(pole_fit_lo, pole_fit_hi),
+                    correct = correct_param(pole_correct))
     return to_table(cal)
+
+
+def correct_param(value):
+    """
+    The ``pole_correct`` parameter as a bool (unset or NaN: on).
+
+    Parameters:
+    value (int, bool, float or None): the stored parameter.
+
+    Returns:
+    correct (bool): fit the lineshape correction.
+    """
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return True
+    return True if not np.isfinite(v) else bool(v)
 
 
 def tone_theta_offset(cal, ft):

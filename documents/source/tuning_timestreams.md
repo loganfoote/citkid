@@ -20,7 +20,7 @@ series in "NEP", and the pages in "Report". Configure the board with
 | `4c_ts_series.py` | A series of timestreams over an external parameter (blackbody power, temperature, ...): at each named point, a calibration and the runs | `ts{n}` |
 | `view_timestreams.py` | Any time: look at saved runs with the plots of 4a (no board) | nothing |
 | `5a_calibrate_streams.py` | Calibrates timestreams, in a window and then in batch | `ts_cal{c}` |
-| `5b_calibrate_streams_pole.py` | The alternative: pole-inversion calibration, flagged rows reviewed in a window | `ts_cal{c}` |
+| `5b_calibrate_streams_pole.py` | The alternative: pole-inversion calibration, flagged (or all) rows reviewed in a window | `ts_cal{c}` |
 
 ```text
 <device>.zarr/
@@ -412,24 +412,85 @@ with one model (background times one factor per resonance, with listed
 neighbors), times a smooth lineshape correction (the sweep's ratio to the
 model, smoothed), and every timestream sample is inverted through it in
 closed form: there is no circle fit, x(theta) polynomial or mask to set,
-and the whole circle is valid, cosmic-ray peaks included. The correction
+and the whole circle is valid, HEE peaks included. The correction
 lets the curve follow the sweep where the model does not (a slightly
 nonlinear readout amplifier, shallow or odd lineshapes); its size is the
-`lineshape` flag. The outputs are `xt`
+`lineshape` flag.
+
+The correction follows whatever the model misses, a neighbor's dip
+included. So when a neighbor is not fitted (one resonance, or an
+unlisted one), the calibration curve still shows a double, and the
+neighbor is folded into the target's calibration.
+
+The fit window (`FIT_SPAN_LW`, `--fit-span-lw`, or per row in the window)
+avoids this. With it, the model, the correction and the checks use only
+the sweep within that many linewidths of the tone. Outside the window the
+correction is held flat, so a neighbor beyond it is left out. The
+linewidth comes from the fit, refitted inside the window until the window
+stops shrinking; a neighbor pulls the whole-sweep fit wide, so the first
+fit alone would make the window too wide. 0 (the default) fits the whole
+fine sweep, most of it off resonance.
+
+The outputs are `xt`
 (the full inversion: unbiased, for spectra and pulse heights),
 `xt_hybrid` (lower readout noise on a nonlinear resonator, but biased when
 the resonator's dissipation moves), `xit` (Im x: 6c and the report add an Im Sxx spectrum),
 `At` and `thetat`.
 
-Every row gets a status: ok, flagged (a look is wanted: e.g. a distorted
-lineshape, a driven neighbor, a tone far from resonance, a recovered
-bifurcation) or rejected (bifurcated, fit failed). The window
-fits every row first, then shows the flagged and rejected rows first.
-The decision box sets a row's decision: auto, single, two to four
-resonances (e.g. mark a row as double), keep (a bifurcated row is
-flagged, not rejected) or reject. A driven neighbor (another tone within
-a few linewidths) cannot be fixed by choosing a fit: reject the row or
-re-measure.
+Every row gets a status: ok, or flagged (a look is wanted: e.g. a
+distorted lineshape, a driven neighbor, a tone far from resonance, a
+bifurcation, a model with more than one resonance (`multi_resonance`), or
+a pole model that misses the sweep without the correction: by more than
+0.1 of the loop diameter within 2 linewidths (`pole_misfit`) or by more
+than 2 % rms overall (`nrmse`)). Nothing is rejected automatically. A row that cannot be
+recovered is marked bad by hand (Bad Data, which marks the tone bad).
+
+The window fits every row first. With `REVIEW = 'flagged'` (the default,
+`--review flagged`) it shows only the flagged rows, and opens no window
+if there are none; with `'all'` it shows every row, flagged ones first.
+
+The automatic fit (before the window opens, and with `INTERACTIVE =
+False`) uses `pole_decision` auto: the target, the listed neighbors in or
+near the fit range, and up to `pole_max_extra` unlisted ones that pass a
+statistical test (default 0). The window does not show these; it sets an
+exact count instead.
+
+What the window shows:
+
+- **Banner:** above the controls, FLAGGED (orange, with the bad flags),
+  OK (green) or MARKED BAD (red). The plot title also says FLAGGED.
+- **Curves and lines:** a key under the plots names every curve and
+  line. Red is the calibration curve (model × correction); dashed grey
+  is the pole model alone. Dashed vertical lines are the fitted
+  resonances (target red, listed neighbor orange, unlisted purple, forced
+  grey), and the solid green line is the tone. The fit range is shaded
+  blue; points outside it, which the fit did not use, are grey.
+
+The controls, for each row:
+
+- **resonances:** exactly how many resonances the model has, 1 to 5. 1
+  is the target only. With more, the listed neighbors closest to the
+  tone go in first, then the best unlisted ones in the sweep. It starts
+  at the number the automatic fit used.
+- **window:** in linewidths of the tone; off (0) is the whole sweep.
+- **drawn fit range:** hold Shift and drag in the sweep plot, as in the
+  IQ fit panel, to fit any range you choose (it need not be centred on
+  the tone), then Run. It replaces the window until you press Reset
+  Mask. It is saved per row (`pole_fit_lo`, `pole_fit_hi` in Hz; 0 is
+  unset).
+- **lineshape correction:** ticked by default (`pole_correct`). Untick
+  it, then Run, to use the pole model alone for the row. In simulation
+  the correction fixes amplifier compression and lineshape distortion,
+  but makes background structure that is fixed in frequency (a ripple,
+  an unfitted neighbor) worse. To turn it off for every row, set
+  `PARAMS = dict(pole_correct = 0)`.
+
+A driven neighbor (another tone within a few linewidths) cannot be fixed
+by choosing a fit: mark the tone bad, or re-measure.
+
+Rows already fitted keep their fit when a calibration is continued. To
+refit every row with a new `FIT_SPAN_LW`, start a new calibration
+(`--new`); to refit some rows, change them in the window.
 
 ## Settings
 
@@ -438,10 +499,13 @@ re-measure.
 | Setting | Meaning |
 |---|---|
 | `CALIBRATE`, `CALIBRATION_NAME`, `F_AVG`, `INTERACTIVE` | As 5a |
-| `PARAMS` | As 5a; the parameters are `pole_decision` (every row's default decision: 0 auto, 1 single, 2 to 4 that many resonances, -1 reject, -2 keep) and `pole_max_extra` (most unlisted resonances searched for, default 0: on real sweeps an extra pole was nearly always one line split in two, so mark a real double by hand) |
+| `FIT_SPAN_LW` | The fit window: fit only within this many linewidths of the tone (the model, the lineshape correction and the checks); 0: the whole fine sweep. Each row can be changed in the window |
+| `PARAMS` | As 5a; the parameters are `pole_decision` (every row's default: 0 auto, or n from 1 to 5 for exactly n resonances), `pole_max_extra` (most unlisted resonances auto searches for, default 0: on real sweeps an extra pole was nearly always one line split in two, so set a real double's count by hand), `pole_fit_span_lw` (as `FIT_SPAN_LW`, which it overrides) and `pole_correct` (1: lineshape correction, the default; 0: off) |
+| `REVIEW` | `'flagged'`: the window shows only the flagged rows; `'all'`: every row, flagged first |
 | `USE_TONES` | Tell the fit every row's tones, so a neighbor with its own tone is recognized (`driven_neighbor`) |
 | `COMPRESSED` | The readout amplifier was compressing. The pole inversion can't tell compression from the resonator's nonlinearity, and no flag catches it (in simulation, 5–15% compression gave Sxx 10–35% and photon pulse heights 5–25% wrong; 5a was worse still). True: the calibration is marked `compressed`, and the report warns on it, on every result made from it, and at the top of the device page. A 5a calibration gets the same warning on it and on its results, but not at the top of the page. To use 5a instead, run 5a |
 
 ## Command line
 
-`--cal name`, `--new`, `--no-gui`, `--compressed`.
+`--cal name`, `--new`, `--no-gui`, `--review flagged|all`,
+`--fit-span-lw N`, `--compressed`.

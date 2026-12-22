@@ -5,11 +5,15 @@
 
 One model of each fine sweep (background x one factor per resonance, with
 listed neighbors, times a smoothed lineshape correction) is inverted in
-closed form for every timestream sample: no IQ circle, x(theta) polynomial
-or mask to set, and the whole circle is valid (cosmic-ray peaks included).
-Rows that need a look are flagged; a review window shows them first, where
-you can confirm the automatic choice, fit a fixed number of resonances
-(e.g. mark a row as double), or reject the row.
+closed form for every timestream sample: no IQ circle or x(theta)
+polynomial, and the whole circle is valid (HEE peaks included). The fit
+uses the whole fine sweep, or only a window of FIT_SPAN_LW linewidths
+around the tone (--fit-span-lw; per row in the review
+window). Rows that need a look are flagged, never rejected; the review
+window shows the flagged rows only (REVIEW = 'flagged', --review flagged)
+or every row with the flagged ones first ('all'). There you can change
+the fit window, fit a fixed number of resonances (e.g. mark a row as
+double), or mark a tone bad (Bad Data) if it cannot be recovered.
 
 Outputs per sample (apply_stream_calibration): xt (the full inversion,
 for PSDs and pulse heights), xt_hybrid (lower readout noise on a nonlinear
@@ -24,6 +28,8 @@ calibration is marked, and the report warns that it may be unreliable.
 Usage:
     python 5b_calibrate_streams_pole.py --device deviceA
     python 5b_calibrate_streams_pole.py --device deviceA --no-gui
+    python 5b_calibrate_streams_pole.py --device deviceA --review all
+    python 5b_calibrate_streams_pole.py --device deviceA --fit-span-lw 3
     python 5b_calibrate_streams_pole.py --device deviceA --compressed
 """
 import argparse
@@ -51,21 +57,11 @@ CALIBRATE = [
 ]
 CALIBRATION_NAME = None
 F_AVG = 1
-# Analysis parameters by name, e.g. pole_max_extra (most unlisted
-# resonances searched for per row, default 0) or pole_decision (the
-# default decision for every row: 0 auto, 1 single, 2-4 that many
-# resonances, -1 reject, -2 keep)
+FIT_SPAN_LW = 0.
 PARAMS = {}
 INTERACTIVE = True
-# Tell the fit every row's tones, so a neighbor with its own tone is
-# recognized (driven_neighbor flag); False: no tone information
+REVIEW = 'flagged'
 USE_TONES = True
-# The readout amplifier was compressing (e.g. a bad microwave setup). The
-# pole inversion cannot tell compression from the resonator's own
-# nonlinearity, and in simulation gave Sxx 10-35 % and photon pulses 5-25 %
-# wrong at 5-15 % compression with no flag raised (5a was worse still, so
-# 5b is kept). True: the calibration is marked ``compressed`` and the report
-# warns that it may be unreliable. Also --compressed.
 COMPRESSED = False
 
 NOTES = """
@@ -102,6 +98,13 @@ def parse_args(argv = None):
                    help = 'start a new ts_cal group')
     p.add_argument('--no-gui', action = 'store_true',
                    help = 'calibrate in batch only')
+    p.add_argument('--review', default = REVIEW, choices = ('flagged', 'all'),
+                   help = 'review window: only the flagged rows, or all '
+                   'rows (flagged first)')
+    p.add_argument('--fit-span-lw', type = float, default = FIT_SPAN_LW,
+                   help = 'fit window: fit only within this many linewidths '
+                   'of the tone (0: the whole fine '
+                   'sweep); each row can be changed in the review window')
     p.add_argument('--compressed', action = 'store_true',
                    default = COMPRESSED,
                    help = 'the readout was compressing: mark the '
@@ -204,14 +207,16 @@ def main(args):
         fres_all, qres_all = f'{res}/fres_all', f'{res}/qres_all'
         grp = cal.require_group(name)
         # cal_yaml: open_calibration reopens the DataSet with it
+        params = dict(pole_fit_span_lw = float(args.fit_span_lw or 0.))
+        params.update(PARAMS)
         grp.attrs.update(entries = to_jsonable(g['entries']),
                          resonators = res, f_avg = F_AVG,
-                         params = to_jsonable(dict(PARAMS)),
+                         params = to_jsonable(params),
                          cal_yaml = 'ts_cal_pole', method = 'pole')
         DS = open_stream_dataset(grp, g['sources'], fres_all, qres_all,
                                  f_avg = F_AVG, cal_yaml_path = 'ts_cal_pole')
         datasets[name] = DS
-        overrides = dict(PARAMS)
+        overrides = dict(params)
         overrides.update(tone_overrides(DS))
         AR = AnalysisRunner(DS, analysis_yaml_path = 'ts_pole',
                             param_overrides = overrides)
@@ -220,7 +225,7 @@ def main(args):
         if INTERACTIVE and not args.no_gui:
             from citkid.pipeline.interactive import run_pole_review
             run_pole_review(AR, title = f'Calibrate {cal.path}/{name} '
-                            '(pole inversion)')
+                            '(pole inversion)', review = args.review)
         AR.execute_remaining(verbose = True)
         summarize(DS)
         has_cal_tones = any(

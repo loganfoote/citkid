@@ -26,15 +26,28 @@ ANALYSIS_STEPS:
   4 :
     task: fit_pole
     params:
-      # per row: 0 auto, 1 single resonance, 2-4 that many resonances
-      # (e.g. 2 to mark a row as double), -1 reject, -2 keep (auto, but a
-      # bifurcated row is flagged instead of rejected)
+      # per row: 0 auto (the target plus the listed neighbors in or near
+      # the fit window, plus up to pole_max_extra unlisted ones), 1 single
+      # (the target only), 2-4 that many resonances (e.g. 2 to mark a row
+      # as double). Nothing is rejected automatically
       pole_decision: 0
       # most unlisted resonances searched for in the sweep (auto). 0: on
       # real sweeps an extra pole was nearly always one line split in two
       # to absorb a lineshape the model misses (now absorbed by the
       # lineshape correction); mark a real double by hand (decision 2)
       pole_max_extra: 0
+      # fit window: fit only within this many linewidths of the tone (the
+      # model, the lineshape correction and the checks); 0: the whole
+      # fine sweep
+      pole_fit_span_lw: 0
+      # fit range drawn by hand in the review window (Hz), used in place
+      # of the window when both are set; 0: none
+      pole_fit_lo: 0
+      pole_fit_hi: 0
+      # 1: fit the lineshape correction (follows amplifier compression and
+      # lineshape distortion; makes background structure fixed in
+      # frequency worse); 0: the pole model alone
+      pole_correct: 1
   5 :
     task: get_pole_theta_offset
     # theta = 0 at the model's point at the tone: no timestream needed (the
