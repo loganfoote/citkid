@@ -1,6 +1,6 @@
 ---
 title: "Tuning and timestreams"
-subtitle: "3a_tune, 3b_tune_gui, 4a_stream, 4b_stream_batch, 4c_ts_series, view_timestreams, 5a_calibrate_streams, 5b_calibrate_streams_pole"
+subtitle: "3a_tune, 3b_tune_gui, 4a_stream, 4b_stream_batch, 4c_ts_series, view_timestreams, 5a_calibrate_streams, 5b_calibrate_streams_pole, 5c_calibrate_streams_fixed_theta"
 ---
 
 # Overview
@@ -21,6 +21,7 @@ series in "NEP", and the pages in "Report". Configure the board with
 | `view_timestreams.py` | Any time: look at saved runs with the plots of 4a (no board) | nothing |
 | `5a_calibrate_streams.py` | Calibrates timestreams, in a window and then in batch | `ts_cal{c}` |
 | `5b_calibrate_streams_pole.py` | The alternative: pole-inversion calibration, flagged (or all) rows reviewed in a window | `ts_cal{c}` |
+| `5c_calibrate_streams_fixed_theta.py` | 5a with the x calibration fit over a fixed theta band of the sweep (for timestreams that span a wide theta range) | `ts_cal{c}` |
 
 ```text
 <device>.zarr/
@@ -509,3 +510,37 @@ refit every row with a new `FIT_SPAN_LW`, start a new calibration
 
 `--cal name`, `--new`, `--no-gui`, `--review flagged|all`,
 `--fit-span-lw N`, `--compressed`.
+
+# 5c_calibrate_streams_fixed_theta.py: x calibration over a fixed theta band
+
+5a with one change: the x(theta) polynomial is fit over a fixed band of
+the fine sweep's theta, from `xcal_theta_min_offset` above the sweep's
+lowest theta to `xcal_theta_max_offset` below its highest (default 0.2
+rad each), wherever the timestream lies. 5a fits only around the
+range the timestream covers. Use 5c when the timestream spans a wide
+theta range, e.g. large pulses to calibrate rather than cut: the band
+keeps the fit clear of the sweep's ends, where df/dtheta diverges. It
+runs the `ts_fixed_theta` analysis (`analysis_ts_fixed_theta.yaml`),
+and the calibration it saves is the same as 5a's, so the later scripts
+treat it as a 5a calibration. Its groups have `method = 'theta_fixed'`,
+so 5a and 5c never continue each other's groups. The report labels it 5c
+and gives it 5a's warning.
+
+In the window, the x calibration panel has spin boxes for the two
+offsets. The x vs theta plot has a dashed line at each band edge: drag
+one to set its offset. The sweep points are colored by the band as
+the offsets change, and Run applies them. Marks, notes and the IQ fit
+panel are as in 5a.
+
+## Settings
+
+{{settings:5c_calibrate_streams_fixed_theta.py}}
+
+| Setting | Meaning |
+|---|---|
+| `CALIBRATE`, `CALIBRATION_NAME`, `F_AVG`, `INTERACTIVE`, `FIT_IQ` | As 5a (`CALIBRATION_NAME` `None`: the latest 5c calibration made with `CALIBRATE`) |
+| `PARAMS` | As 5a; the band's parameters are `xcal_theta_min_offset` and `xcal_theta_max_offset` (rad), e.g. `dict(xcal_theta_min_offset = 0.4)` |
+
+## Command line
+
+`--cal name`, `--new`, `--fit-iq`, `--no-gui`.

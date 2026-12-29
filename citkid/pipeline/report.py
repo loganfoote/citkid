@@ -379,7 +379,7 @@ def _scatter_with_hist(fig, gs, row, table, column, label):
         pad = 0.08 * (hi - lo) or 0.1 * abs(hi) or 1.
         lo, hi = lo - pad, hi + pad
         ax.set_ylim(lo, hi)
-        _draw_outliers(ax, f[out], v[out], lo, hi, 'C3')
+        _draw_outliers(ax, f[out], v[out], lo, hi, 'C0')
         _hist_side(hx, v[good], 'C0')
     ax.set_ylabel(label)
     ax.grid(True, alpha = 0.3)
@@ -563,7 +563,7 @@ def _band(ax, f, stats, kind, color, label, style = '-', db = False):
     label (str): legend label.
     style (str): line style. Default '-'.
     db (bool): If True, draw 10 log10 of the values (dBc/Hz for the
-        loop components, normalized to the carrier). Default False.
+        IQ noise components, normalized to the carrier). Default False.
     """
     m = stats[f'{kind}_mean'].to_numpy()
     if not np.isfinite(m).any():
@@ -680,8 +680,8 @@ def plot_psd_group(points, spectra, stats, f_reduced, title = ''):
     Plot a PSD group: the Sxx mean and range over the tones (before and
     after correlated noise removal; on- and off-resonance tones apart),
     then Sxx against resonant frequency at a few frequencies with
-    histograms at the side; and the same for the loop components
-    (parallel and perpendicular to the loop: frequency and dissipation
+    histograms at the side; and the same for the IQ noise components
+    (along and across the resonance circle: frequency and dissipation
     noise) and the s-factor.
 
     Parameters:
@@ -748,7 +748,7 @@ def plot_psd_group(points, spectra, stats, f_reduced, title = ''):
     ax.set_xscale('log')
     ax.set_ylabel('PSD (dBc/Hz)')
     ax.set_xlabel('Frequency (Hz)')
-    ax.set_title('Loop noise: along (frequency), across (dissipation)')
+    ax.set_title('IQ noise: along (frequency), across (dissipation)')
     ax.grid(True, alpha = 0.3, which = 'both')
     ax.legend(loc = 'upper right', fontsize = 8)
     if freqs and len(on):

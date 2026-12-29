@@ -222,8 +222,8 @@ def test_vna_view_script(monkeypatch, tmp_path):
     '1_vna_sweep.py', '2_find_resonances.py', '2x_match_resonances.py',
     '3a_tune.py', '3b_tune_gui.py',
     '4a_stream.py', '4b_stream_batch.py',
-    '5a_calibrate_streams.py', '6a_find_photons.py', '6b_hee.py',
-    '6e_nep_photons.py',
+    '5a_calibrate_streams.py', '5c_calibrate_streams_fixed_theta.py',
+    '6a_find_photons.py', '6b_hee.py', '6e_nep_photons.py',
     '6c_psds.py',
     '8_archive_store.py',
     'view_vna.py', 'browse_store.py'])
@@ -1158,6 +1158,75 @@ def test_05a_calibrate_streams(tmp_path, monkeypatch, capsys):
         AnalysisRunner(ds['set0'], analysis_yaml_path = 'ts'),
         dl.open_store(tmp_path / 's.zarr', mode = 'a')[f'ts_cal{c}/set0'])
            ) == 0
+
+
+def test_05c_calibrate_streams_fixed_theta(tmp_path, monkeypatch, capsys):
+    """
+    Calibrate streams over a fixed theta band in batch: the group marked
+    'theta_fixed' (5a and 5c never continue each other's groups), each
+    row's x calibration mask the band of PARAMS' offsets, and the
+    report labels and warns about it as an x(theta) calibration.
+    """
+    from citkid.crs.procedures import stream_tone_sets
+    from citkid.pipeline import site
+    from citkid.xcal.xcal import get_xcal_mask_fixed_theta
+    from ..crs.test_streaming import make_crs, make_tuning
+    crs = make_crs()
+
+    async def take():
+        """
+        Take a stage-6 run.
+
+        Returns:
+        tune (zarr.Group): the tuning.
+        """
+        await crs.attach()
+        _, tune = make_tuning(tmp_path, crs)
+        await stream_tone_sets(crs, tune, 'dark6', 1., 6, npoints_fine = 100,
+                               npoints_gain = 20, verbose = False)
+        return tune
+
+    asyncio.run(take())
+    m = load_script('5c_calibrate_streams_fixed_theta.py')
+    # 5c stands alone: it does not read 5a
+    with open(m.__file__, encoding = 'utf-8') as fh:
+        assert 'importlib' not in fh.read()
+    argv = ['--store', str(tmp_path / 's.zarr'), '--no-gui']
+    sel = [dict(name = 'dark6', chunks = 1)]
+    offsets = dict(xcal_theta_min_offset = 0.3, xcal_theta_max_offset = 0.1)
+    monkeypatch.setattr(m, 'CALIBRATE', sel)
+    monkeypatch.setattr(m, 'PARAMS', offsets)
+    ds = m.main(m.parse_args(argv))
+    root = dl.open_store(tmp_path / 's.zarr')
+    assert root['ts_cal0'].attrs['method'] == 'theta_fixed'
+    names = [n for n in ds if not n.endswith('_caltones')]
+    assert names
+    for name in names:
+        d = ds[name]
+        assert root[f'ts_cal0/{name}'].attrs['params'] == offsets
+        assert np.isfinite(np.asarray(d.xt[0])).all()
+        thetaf = np.asarray(d.thetaf[0], float)
+        np.testing.assert_array_equal(
+            np.asarray(d.xcal_mask[0], bool),
+            get_xcal_mask_fixed_theta(thetaf, 0.3, 0.1))
+    # Continuing: the same group; 5a makes its own for the same choice,
+    # and neither continues the other's by index
+    m.main(m.parse_args(argv))
+    assert dl.list_indices(dl.open_store(tmp_path / 's.zarr'),
+                           'ts_cal') == [0]
+    m5a = load_script('5a_calibrate_streams.py')
+    monkeypatch.setattr(m5a, 'CALIBRATE', sel)
+    m5a.main(m5a.parse_args(argv))
+    root = dl.open_store(tmp_path / 's.zarr')
+    assert dl.list_indices(root, 'ts_cal') == [0, 1]
+    with pytest.raises(ValueError, match = 'theta_fixed'):
+        m5a.main(m5a.parse_args(argv + ['--cal', '0']))
+    with pytest.raises(ValueError, match = "'theta'"):
+        m.main(m.parse_args(argv + ['--cal', '1']))
+    # The report: 5c's label and the x(theta) warning
+    cal = dict(method = 'theta_fixed')
+    assert site.calibration_warning(cal) == site.CAL_5A_WARNING
+    assert site.CAL_METHOD_TEXT['theta_fixed'].startswith('5c')
 
 
 def test_05b_calibrate_streams_pole(tmp_path, monkeypatch, capsys):

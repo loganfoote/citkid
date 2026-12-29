@@ -32,6 +32,7 @@ noise spectra. The file names give the order:
 | `4c_ts_series.py` | Timestreams at each point of an external parameter (blackbody power, temperature) | Tuning and timestreams |
 | `5a_calibrate_streams.py` | Calibrates the timestreams | Tuning and timestreams |
 | `5b_calibrate_streams_pole.py` | Pole-inversion calibration (instead of 5a) | Tuning and timestreams |
+| `5c_calibrate_streams_fixed_theta.py` | 5a with the x calibration over a fixed theta band (instead of 5a) | Tuning and timestreams |
 | `6a_find_photons.py` | Photons and high-energy events (HEEs) | Timestream analysis (in development) |
 | `6b_hee.py` | Lifetimes from HEEs | Timestream analysis (in development) |
 | `6c_psds.py` | Noise spectra | Timestream analysis (in development) |

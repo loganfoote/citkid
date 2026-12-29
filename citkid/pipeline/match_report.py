@@ -218,7 +218,7 @@ def match_summary(table, grp):
         other sweep), and per quantity (``df_f``, ``Qi_ratio``,
         ``Qc_ratio``) its ``n``, ``median``, ``p16``, ``p84``; per pull
         (``Qi_pull``, ``Qc_pull``) its ``n`` and ``frac_3sigma``
-        (fraction beyond 3).
+        (fraction above 3).
     """
     n_this = int(grp['res_idx1'].shape[0])
     n_other = int(grp['res_idx2'].shape[0])
@@ -335,9 +335,10 @@ def resonator_view(table):
 def _ratio_panel(fig, gs, row, table, column, label, color = 'C0'):
     """
     Draw a ratio against resonant frequency (MHz) on a log axis, with
-    the histogram of its log at the side and a line at 1. Ratios beyond
-    the shown range (0.5th to 99.5th percentile, at least 0.8 to 1.25)
-    are drawn at its edges as triangles.
+    the histogram of its log at the side and a line at 1. Ratios outside
+    the plot limits (0.5th to 99.5th percentile, at least 0.8 to 1.25)
+    are drawn at the limits as triangles of the same color, pointing
+    the way they are off.
 
     Parameters:
     fig (Figure): the figure.
@@ -363,11 +364,16 @@ def _ratio_panel(fig, gs, row, table, column, label, color = 'C0'):
         lo, hi = min(lo, 0.8) / 1.05, max(hi, 1.25) * 1.05
         inside = ok & (v >= lo) & (v <= hi)
         ax.scatter(f[inside], v[inside], s = 12, color = color)
+        n_out = int((ok & ~inside).sum())
         for sel, y, m in ((ok & (v > hi), hi, '^'), (ok & (v < lo), lo, 'v')):
             if sel.any():
-                ax.plot(f[sel], np.full(sel.sum(), y), m, color = 'C3',
+                # the same color, a triangle pointing past the limit; one
+                # legend entry for both sides
+                ax.plot(f[sel], np.full(sel.sum(), y), m, color = color,
                         ms = 6, clip_on = False,
-                        label = f'{int(sel.sum())} beyond the edge')
+                        label = f'{n_out} outside plot limits' if n_out
+                        else None)
+                n_out = 0
         ax.set_yscale('log')
         ax.set_ylim(lo, hi)
         edges = np.linspace(np.log10(lo), np.log10(hi), 41)
@@ -502,12 +508,13 @@ def plot_match_quality(table, title = ''):
             edges = np.linspace(-2., 4., 49)
             x = np.log10(np.clip(p, 10. ** edges[0], 10. ** edges[-1]))
             ax.hist(x, edges, color = f'C{j}', alpha = 0.6,
-                    label = f'{len(p)} pairs (beyond the edges: at them)')
+                    label = f'{len(p)} pairs (outside plot limits: at '
+                    'the limits)')
             cdf = erf(10. ** edges / np.sqrt(2.))
             ax.step(edges[:-1], len(p) * np.diff(cdf), where = 'post',
                     color = 'k', lw = 1., label = 'fit noise alone')
             ax.axvline(np.log10(3.), color = 'C3', ls = ':', lw = 1.,
-                       label = f'3: {100 * np.mean(p > 3):.0f}% beyond')
+                       label = f'3: {100 * np.mean(p > 3):.0f}% above')
             ax.legend(fontsize = 8)
             ax.set_xticks(range(-2, 5))
             ax.set_xticklabels([f'{10. ** e:g}' for e in range(-2, 5)])

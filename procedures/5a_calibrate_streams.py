@@ -1,8 +1,9 @@
 """
 05a: calibrate timestreams (gain, IQ circle, x(theta) polynomial), first in
 a window, then in batch, into ts_cal{c}. With CALIBRATE empty, lists the
-runs. No CRS needed. 5b_calibrate_streams_pole.py is the alternative
-(pole-inversion calibration); later steps work with either.
+runs. No CRS needed. 5b_calibrate_streams_pole.py (pole-inversion
+calibration) and 5c_calibrate_streams_fixed_theta.py (the x calibration
+over a fixed theta band) are the alternatives; later steps work with any.
 
 Usage:
     python 5a_calibrate_streams.py --device deviceA

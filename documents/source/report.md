@@ -45,7 +45,7 @@ every item names by path.
 | `<cooldown>/<device>/res/res<r>.html` | One per resonator: its IQ loop at the chosen power, calibration sweep, mean photon and HEE pulses, and spectra; its numbers from every step and result |
 | `<cooldown>/<device>/figures/`, `data/` | The figures (PNG) and tables (CSV) |
 | `<cooldown>/<device>/notes.md` | Written by hand; shown at the top of the device page and never overwritten |
-| warnings | The `warning` attribute of the store (a red box at the top of the device page) or of an item (a red box above its notes), set in the store browser's Notes tab under the notes: for what the reader must not miss, apart from the notes. A stream calibration made with 5a, or marked compressed, also gets a red box. So does each photon, HEE, NEP-from-photons and noise result made from that calibration. Only a compressed calibration also warns at the top of the page |
+| warnings | The `warning` attribute of the store (a red box at the top of the device page) or of an item (a red box above its notes), set in the store browser's Notes tab under the notes: for what the reader must not miss, apart from the notes. A stream calibration made with 5a or 5c, or marked compressed, also gets a red box. So does each photon, HEE, NEP-from-photons and noise result made from that calibration. Only a compressed calibration also warns at the top of the page |
 | `<cooldown>/<device>/attachments/` | Files attached in the store browser, by item, linked from the page |
 | `<cooldown>/<device>/comments.json` | Comments added on the served site (a form at the top of the device page, name and text; each comment has edit and delete links); the top page shows their count and the latest one. Never written by the build, kept on overwrite |
 

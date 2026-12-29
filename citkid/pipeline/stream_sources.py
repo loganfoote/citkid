@@ -639,7 +639,8 @@ def calibration_group(root, selection, new, notes = None, which = None,
         calibration has starts a new one with it. Default None: the
         latest made with ``selection``, else a new one without a name.
     method (str): the calibration method, recorded on a new group
-        (attribute ``method``): 'theta' (default, 5a) or 'pole' (5b). A
+        (attribute ``method``): 'theta' (default, 5a), 'pole' (5b) or
+        'theta_fixed' (5c, fixed theta band). A
         group is only continued by the same method (groups without the
         attribute are 'theta').
 

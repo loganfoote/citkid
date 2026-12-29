@@ -857,9 +857,9 @@ def inventory(root):
     return dl.to_jsonable(inv)
 
 CAL_5A_WARNING = (
-    'Calibrated with 5a (IQ circle and x(theta) polynomial): x is only '
-    'reliable inside the polynomial\'s fit window, and 5a does not check '
-    'each row; on real sweeps it often needed hand edits. Treat Sxx, pulse '
+    'Calibrated with 5a or 5c (IQ circle and x(theta) polynomial): x is '
+    'only reliable inside the polynomial\'s fit window, and neither checks '
+    'each row; on real sweeps 5a often needed hand edits. Treat Sxx, pulse '
     'heights and everything derived from this calibration as possibly '
     'unreliable.')
 CAL_COMPRESSED_WARNING = (
@@ -877,16 +877,22 @@ def _uncertain(cal):
     cal (dict): an ``inventory`` calibration (``method``, ``compressed``).
 
     Returns:
-    is_5a (bool): made with 5a (method 'theta', and groups without the
-        attribute).
+    is_5a (bool): made with an x(theta) polynomial: 5a (method 'theta',
+        and groups without the attribute) or 5c ('theta_fixed').
     compressed (bool): marked as made with a compressed readout.
     """
-    return cal.get('method', 'theta') == 'theta', bool(cal.get('compressed'))
+    return cal.get('method', 'theta') in ('theta', 'theta_fixed'), \
+        bool(cal.get('compressed'))
+
+# The procedure that makes each calibration method, for the report
+CAL_METHOD_TEXT = {'theta': '5a', 'theta_fixed': '5c (fixed theta band)',
+                   'pole': '5b (pole inversion)'}
 
 def calibration_warning(cal):
     """
-    Write the warning a stream calibration carries: every 5a calibration
-    gets one, and so does one marked as made with a compressed readout.
+    Write the warning a stream calibration carries: every 5a or 5c
+    calibration gets one, and so does one marked as made with a
+    compressed readout.
 
     Parameters:
     cal (dict): an ``inventory`` calibration (``method``, ``compressed``).
@@ -936,8 +942,8 @@ def used_calibration_warning(inv, paths):
 def device_calibration_warning(inv):
     """
     Write the device page's warning when a reported stream calibration was
-    made with a compressed readout. (A 5a calibration is warned about
-    only in the sections that use it.)
+    made with a compressed readout. (A 5a or 5c calibration is warned
+    about only in the sections that use it.)
 
     Parameters:
     inv (dict): ``inventory`` output.
@@ -1461,8 +1467,8 @@ def resonator_figure(data, r):
     ax_s.set_title('Noise' if drawn_s else 'no noise spectra', fontsize = 9)
     ax_l.set_xlabel('Frequency (Hz)')
     ax_l.set_ylabel('PSD (dBc/Hz)')
-    ax_l.set_title('Loop noise: along (frequency), across (dissipation)' if drawn_l
-                   else 'no loop spectra', fontsize = 9)
+    ax_l.set_title('IQ noise: along (frequency), across (dissipation)'
+                   if drawn_l else 'no IQ noise spectra', fontsize = 9)
     for ax, drawn in ((ax_s, drawn_s), (ax_l, drawn_l)):
         ax.grid(alpha = 0.3, which = 'both')
         if drawn:
@@ -2642,8 +2648,8 @@ def build_device(root, out_root, force = False, dpi = FIG_DPI,
             label = f"{c['path']} ({c['created']})", notes = c['notes'],
             path = c['path'], figures = figs, files = files,
             warning = c.get('warning', ''),
-            text = ('5b (pole inversion)' if c.get('method') == 'pole'
-                    else '5a') + '; selection: ' + json.dumps(c['selection']) + '; '
+            text = CAL_METHOD_TEXT.get(c.get('method') or 'theta', '5a')
+            + '; selection: ' + json.dumps(c['selection']) + '; '
             + '; '.join(f"{s['name']}: {s.get('n_calibrated')} of "
                         f"{s.get('n_tones')} tones calibrated"
                         + (', IQ fit' if s.get('iq_fit') else '')
