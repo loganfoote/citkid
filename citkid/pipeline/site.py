@@ -1310,7 +1310,7 @@ def resonator_figure(data, r):
     ax_l.set_xlabel('Frequency (Hz)')
     ax_l.set_ylabel('PSD (dBc/Hz)')
     ax_l.set_title('Amplitude / dissipation noise' if drawn_l
-                   else 'no loop spectra', fontsize = 9)
+                   else 'no IQ noise spectra', fontsize = 9)
     for ax, drawn in ((ax_s, drawn_s), (ax_l, drawn_l)):
         ax.grid(alpha = 0.3, which = 'both')
         if drawn:
@@ -1433,7 +1433,8 @@ table.readout th, table.readout td { border: 1px solid #cfd8e3;
 table.readout th { background: #eef2f7; font-weight: normal; }
 table.readout.diff th { font-weight: bold; }
 .warn { color: #b00020; font-weight: bold; border: 2px solid #b00020;
-  background: #fff3f3; padding: 6px 10px; margin: 8px 0; }
+  background: #fff3f3; padding: 6px 10px; margin: 8px 0;
+  white-space: pre-line; }
 .rate-flag { color: #b00020; font-weight: bold; }
 .comment { border-left: 3px solid #cfd8e3; padding: 4px 10px;
   margin: 6px 0; }
@@ -1924,7 +1925,8 @@ def _percentiles(values):
 def warning_html(text):
     """
     Write a warning box (the store's or an item's ``warning``
-    attribute).
+    attribute). Line breaks in the text are kept (the box's CSS:
+    ``white-space: pre-line``).
 
     Parameters:
     text (str): the warning.

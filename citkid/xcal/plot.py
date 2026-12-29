@@ -187,6 +187,54 @@ def plot_s21(
         )
     return fig, axs
 
+def plot_raw_data(
+    f, z, zt = None, fg = None, zg = None, dt = None, axs = None,
+    max_points = None
+):
+    """
+    Plot the raw sweeps and timestream: |S21| vs frequency and the IQ plane
+    (``plot_s21``), and the timestream's I and Q vs time.
+
+    Parameters:
+    f, z, zt, fg, zg: as ``plot_s21``.
+    dt (float or None): timestream sample time in s. None: plot against
+        sample number.
+    axs (array-like of 3 matplotlib.axes.Axes or None): Axes to draw the
+        |S21|, IQ and I, Q vs time plots into. None (default) creates a new
+        figure.
+    max_points (int or None): Most timestream points to draw in each plot
+        (keeping sparse tails, see ``density_subsample_idx``). None
+        (default) draws all.
+
+    Returns:
+    fig (matplotlib.figure.Figure): Figure containing the plots.
+    axs (np.ndarray, matplotlib.axes.Axes): |S21|, IQ, and I, Q vs time.
+    """
+    fig, axs = _new_axes(axs, 3, [12, 3])
+    plot_s21(f, z, zt, fg, zg, axs = axs[:2], max_points = max_points)
+    # the IQ legend inside its axes: outside it would cover the time plot
+    axs[1].legend(framealpha = 0.8, loc = 'best', fontsize = 'x-small',
+                  markerscale = 1.5)
+    ax = axs[2]
+    has_dt = dt is not None and np.isfinite(np.asarray(dt, float)).all()
+    ax.set(xlabel = 'Time (s)' if has_dt else 'Sample', ylabel = 'I, Q')
+    if zt is None or np.ndim(zt) == 0 or not np.size(zt):
+        ax.text(0.5, 0.5, 'no timestream', transform = ax.transAxes,
+                ha = 'center', va = 'center')
+        return fig, axs
+    zt = np.asarray(zt, dtype = np.complex128)
+    idx = _display_idx(zt, max_points)
+    n = np.arange(len(zt))[idx]
+    t = n * float(dt) if has_dt else n
+    zs = zt[idx]
+    ax.plot(t, zs.real, '.', ms = 2, color = plt.cm.viridis(0.25),
+            aa = False, rasterized = True, label = 'I')
+    ax.plot(t, zs.imag, '.', ms = 2, color = plt.cm.viridis(0.75),
+            aa = False, rasterized = True, label = 'Q')
+    ax.legend(framealpha = 0.8, loc = 'best', fontsize = 'x-small',
+              markerscale = 4)
+    return fig, axs
+
 def plot_circfit(
     z, circ_origin, radius, zt = None, mask = None, ax = None,
     max_points = None
