@@ -26,14 +26,14 @@ Controls:
   to the tone first, then the best unlisted ones. It starts at what the
   automatic fit chose (``pole_decision`` auto and ``pole_max_extra``,
   used by the script, are not shown).
-- fit window (``pole_fit_span_lw``): fit only within this many linewidths
-  of the tone (the linewidth from the fit); 0: the whole fine sweep. The
-  lineshape correction is fitted in the window too, so it cannot copy a
-  neighbor beyond it.
 - fit range (``pole_fit_lo``, ``pole_fit_hi``): hold Shift and drag in
-  the sweep plot (as in the IQ fit panel) to choose the points fitted
-  yourself, then Run. It replaces the fit window for that row until
-  Reset Mask.
+  the sweep plot (as in the IQ fit panel) to choose the points fitted,
+  then Run. The model, the lineshape correction and the checks use only
+  that range, so a neighbor outside it is neither fitted nor copied by
+  the correction. Reset Mask: the whole fine sweep. A refit here uses the
+  drawn range or the whole sweep, never the script's fit window
+  (``pole_fit_span_lw``, ``FIT_SPAN_LW``), which is for the automatic
+  fit only; a row fitted with it shows that range shaded until refitted.
 - lineshape correction (``pole_correct``, on by default): untick to use
   the pole model alone for the row (the red curve is then the model).
 
@@ -52,7 +52,7 @@ import pyqtgraph as pg
 from pyqtgraph.Qt import QtWidgets
 
 from .core import register_panel, StepPanel, run_interactive, \
-    _density_subsample
+    _density_subsample, InteractiveAnalysisWindow
 from . import gain  # noqa: F401 (registers GainFitPanel)
 # the IQ fit panel's Shift + drag mask, so both are drawn the same way
 from .fit_iq import _MaskViewBox
@@ -143,8 +143,9 @@ class PoleFitPanel(StepPanel):
 
     def setup_ui(self):
         """
-        Build the status banner, the resonance-count and fit-window
-        spinboxes, the correction box, the buttons, the status label, and
+        Build the status banner, the resonance-count spinbox, the
+        correction box, the fit range label, the buttons, the status label,
+        and
         the amplitude, IQ and residual plots with the key under them.
         """
         root, ctrl = self._side_column()
@@ -166,21 +167,6 @@ class PoleFitPanel(StepPanel):
         self._set_count(self._initial_count(self.data_idx))
         self._side_row(ctrl, 'resonances:', self._count_spin)
 
-        self._span_spin = QtWidgets.QDoubleSpinBox()
-        self._span_spin.setRange(0., 100.)
-        self._span_spin.setSingleStep(0.5)
-        self._span_spin.setDecimals(1)
-        self._span_spin.setSpecialValueText('off')
-        self._span_spin.setSuffix(' lw')
-        self._set_span(self._get_initial_user_param(
-            'fit_pole', 'pole_fit_span_lw', self.data_idx, fallback = 0.))
-        self._span_spin.setToolTip(
-            'fit window: fit only within this many linewidths of the '
-            'tone (the model, the lineshape correction '
-            'and the checks); off (0): the whole fine sweep. Shaded blue '
-            'in the plot. A drawn range replaces it')
-        self._side_row(ctrl, 'window:', self._span_spin)
-
         self._correct_box = QtWidgets.QCheckBox('lineshape correction')
         self._set_correct(self._get_initial_user_param(
             'fit_pole', 'pole_correct', self.data_idx, fallback = 1))
@@ -193,18 +179,18 @@ class PoleFitPanel(StepPanel):
         ctrl.addWidget(self._correct_box)
 
         # A fit range drawn by hand: Shift + drag in the sweep plot (as in
-        # the IQ fit panel); it replaces the window until reset
+        # the IQ fit panel); none: the whole sweep
         self._drawn = None
-        self._range_label = QtWidgets.QLabel('fit range: window')
+        self._range_label = QtWidgets.QLabel('fit range: whole sweep')
         self._range_label.setWordWrap(True)
         self._range_label.setToolTip(
             'Hold Shift and drag in the sweep plot to choose the points '
-            'fitted (then Run). It replaces the fit window for this row '
-            'until Reset Mask')
+            'fitted (then Run): the model, the lineshape correction and '
+            'the checks use only that range')
         ctrl.addWidget(self._range_label)
         self._clear_btn = QtWidgets.QPushButton('Reset Mask')
         self._clear_btn.setToolTip(
-            'Forget the drawn range: back to the fit window (then Run)')
+            'Forget the drawn range: fit the whole sweep (then Run)')
         self._clear_btn.clicked.connect(self._clear_drawn)
         ctrl.addWidget(self._clear_btn)
 
@@ -347,22 +333,6 @@ class PoleFitPanel(StepPanel):
         """
         return int(self._count_spin.value())
 
-    def _set_span(self, value):
-        """
-        Show a fit window in its spinbox (None or not finite: 0, the
-        whole sweep).
-
-        Parameters:
-        value (float or None): ``pole_fit_span_lw``.
-        """
-        try:
-            value = float(value)
-        except (TypeError, ValueError):
-            value = 0.
-        self._span_spin.blockSignals(True)
-        self._span_spin.setValue(value if np.isfinite(value) else 0.)
-        self._span_spin.blockSignals(False)
-
     def _set_correct(self, value):
         """
         Tick the lineshape correction box (unset or NaN: ticked).
@@ -376,25 +346,23 @@ class PoleFitPanel(StepPanel):
 
     def on_data_idx_changing(self):
         """
-        Restore the resonance count, fit window, drawn range and
-        correction of the new row: session cache, then the DataSet or
-        YAML (the count: what the automatic fit used).
+        Restore the resonance count, drawn range and correction of the
+        new row: session cache, then the DataSet or YAML (the count: what
+        the automatic fit used).
         """
         self._autorange_next = True
         di = self.data_idx
         if di in self._param_cache:
-            count, span, drawn, correct = self._param_cache[di]
+            count, drawn, correct = self._param_cache[di]
         else:
             get = lambda name, fb: self._get_initial_user_param(
                 'fit_pole', name, di, fallback = fb)
             count = self._initial_count(di)
-            span = get('pole_fit_span_lw', 0.)
             drawn = poleinv.fit_range_param(get('pole_fit_lo', 0.),
                                             get('pole_fit_hi', 0.))
             correct = get('pole_correct', 1)
         self._set_correct(correct)
         self._set_count(count)
-        self._set_span(span)
         self._set_drawn(drawn)
 
     def _set_drawn(self, drawn, pending = False):
@@ -402,12 +370,12 @@ class PoleFitPanel(StepPanel):
         Keep a drawn fit range for the row and say so beside the controls.
 
         Parameters:
-        drawn (tuple or None): (lo, hi), Hz; None: the fit window.
+        drawn (tuple or None): (lo, hi), Hz; None: the whole sweep.
         pending (bool): True if it was just drawn and not yet run.
         """
         self._drawn = drawn
         if drawn is None:
-            self._range_label.setText('fit range: the fit window'
+            self._range_label.setText('fit range: whole sweep'
                                       + (' (Run to refit)' if pending
                                          else ''))
             return
@@ -436,7 +404,7 @@ class PoleFitPanel(StepPanel):
 
     def _clear_drawn(self):
         """
-        Forget the row's drawn fit range: the fit window is used at the
+        Forget the row's drawn fit range: the whole sweep is fitted at the
         next Run.
         """
         self._set_drawn(None, pending = True)
@@ -452,7 +420,6 @@ class PoleFitPanel(StepPanel):
         ok (bool): True if all steps succeeded.
         """
         self._param_cache[self.data_idx] = (self.decision(),
-                                            self._span_spin.value(),
                                             self._drawn,
                                             self._correct_box.isChecked())
         ok = super().run_steps(save = save)
@@ -461,23 +428,24 @@ class PoleFitPanel(StepPanel):
 
     def get_params_for_step(self, step):
         """
-        Return the number of resonances (an exact count), fit window,
-        drawn fit range and correction switch for fit_pole.
+        Return the number of resonances (an exact count), drawn fit range
+        and correction switch for fit_pole.
 
         Parameters:
         step (plStep): The step about to be executed.
 
         Returns:
         params (dict): ``pole_decision`` (the count), ``pole_max_extra``
-            (0: unused with a count), ``pole_fit_span_lw``,
-            ``pole_fit_lo`` and ``pole_fit_hi`` (Hz, 0 if no range is
-            drawn), ``pole_correct`` (1 or 0) for fit_pole, else {}.
+            (0: unused with a count), ``pole_fit_span_lw`` (0: no fit
+            window in a refit here), ``pole_fit_lo`` and ``pole_fit_hi``
+            (Hz, 0 if no range is drawn: the whole sweep),
+            ``pole_correct`` (1 or 0) for fit_pole, else {}.
         """
         if step.name == 'fit_pole':
             lo, hi = self._drawn if self._drawn is not None else (0., 0.)
             return dict(pole_decision = int(self.decision()),
                         pole_max_extra = 0,
-                        pole_fit_span_lw = float(self._span_spin.value()),
+                        pole_fit_span_lw = 0.,
                         pole_fit_lo = float(lo), pole_fit_hi = float(hi),
                         pole_correct = int(self._correct_box.isChecked()))
         return {}
@@ -688,6 +656,19 @@ def review_order(DS):
     return first + rest, len(first)
 
 
+class _ReviewWindow(InteractiveAnalysisWindow):
+    """
+    The review window: every panel shows a row's saved fit when the row
+    is shown (``StepPanel.show_saved_on_nav``), so moving between rows
+    never refits or saves; Run refits.
+    """
+
+    def _add_panel(self, panel):
+        """Add a panel that shows saved fits on navigation."""
+        panel.show_saved_on_nav = True
+        super()._add_panel(panel)
+
+
 def run_pole_review(AR, title = 'Pole-inversion calibration', ui_scale = 1.0,
                     plot_scale = 1.0, fit_first = True, review = 'flagged'):
     """
@@ -729,4 +710,5 @@ def run_pole_review(AR, title = 'Pole-inversion calibration', ui_scale = 1.0,
               f'{len(rows) - n_first} ok')
     return run_interactive(AR, panels = list(_POLE_PANELS), start_idx = 0,
                            data_idxs = rows, title = title,
-                           ui_scale = ui_scale, plot_scale = plot_scale)
+                           ui_scale = ui_scale, plot_scale = plot_scale,
+                           window_cls = _ReviewWindow)

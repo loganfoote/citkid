@@ -8,12 +8,12 @@ listed neighbors, times a smoothed lineshape correction) is inverted in
 closed form for every timestream sample: no IQ circle or x(theta)
 polynomial, and the whole circle is valid (HEE peaks included). The fit
 uses the whole fine sweep, or only a window of FIT_SPAN_LW linewidths
-around the tone (--fit-span-lw; per row in the review
-window). Rows that need a look are flagged, never rejected; the review
-window shows the flagged rows only (REVIEW = 'flagged', --review flagged)
-or every row with the flagged ones first ('all'). There you can change
-the fit window, fit a fixed number of resonances (e.g. mark a row as
-double), or mark a tone bad (Bad Data) if it cannot be recovered.
+around the tone (--fit-span-lw; automatic fit only). Rows that need a
+look are flagged, never rejected; the review window shows the flagged
+rows only (REVIEW = 'flagged', --review flagged) or every row with the
+flagged ones first ('all'). There you can draw the fit range (Shift +
+drag), fit a fixed number of resonances (e.g. mark a row as double), or
+mark a tone bad (Bad Data) if it cannot be recovered.
 
 Outputs per sample (apply_stream_calibration): xt (the full inversion,
 for PSDs and pulse heights), xt_hybrid (lower readout noise on a nonlinear
@@ -103,8 +103,8 @@ def parse_args(argv = None):
                    'rows (flagged first)')
     p.add_argument('--fit-span-lw', type = float, default = FIT_SPAN_LW,
                    help = 'fit window: fit only within this many linewidths '
-                   'of the tone (0: the whole fine '
-                   'sweep); each row can be changed in the review window')
+                   'of the tone (0: the whole fine sweep), for the '
+                   'automatic fit; the review window uses a drawn range')
     p.add_argument('--compressed', action = 'store_true',
                    default = COMPRESSED,
                    help = 'the readout was compressing: mark the '

@@ -1310,7 +1310,7 @@ MARK_LEVELS = {'tune': 1, 'ts_cal': 2, 'photons': 3, 'hee': 3,
                'ts_psd': 3}
 # Reasons offered when a tone is marked bad (any text can be typed)
 BAD_REASONS = ('double resonance', 'no resonance', 'shallow resonance',
-               'weird pulse shape', 'low or no pulses', 'high noise',
+               'bifurcated', 'weird pulse shape', 'low or no pulses', 'high noise',
                'amplifier noise', 'bad fit', 'other')
 
 WORK_BY = 'work_by'
@@ -1991,7 +1991,7 @@ def mark_scope(entry):
     """
     return entry.get('scope') or default_mark_scope(entry.get('stage', ''))
 
-def active_bad_marks(root, res_idx):
+def active_bad_marks(root, res_idx, entries = None):
     """
     Return a resonator's bad marks not cleared since: a 'clear' entry
     clears the bad mark of its own stage and scope (an entry without a
@@ -2000,12 +2000,17 @@ def active_bad_marks(root, res_idx):
     Parameters:
     root (zarr.Group): the store root.
     res_idx (int): resonator index.
+    entries (list of dict or None): the resonator's entries, if already
+        read (``tone_marks``), so the store is not read again. Default
+        None: read them.
 
     Returns:
     active (list of dict): the bad entries, oldest first.
     """
     active = {}
-    for e in tone_marks(root, res_idx):
+    if entries is None:
+        entries = tone_marks(root, res_idx)
+    for e in entries:
         key = (e.get('stage', ''), mark_scope(e))
         if e['kind'] == 'bad':
             active.pop(key, None)
@@ -2110,8 +2115,10 @@ def bad_tones(root, stage = None, tuning = None):
         tuning = mark_tuning(root, stage)
     level = None if stage is None else mark_level(stage)
     out = {}
-    for r in tone_marks(root):
-        for e in active_bad_marks(root, r):
+    # the marks are read once: each read is a metadata read of the store
+    # (slow on a network drive)
+    for r, entries in tone_marks(root).items():
+        for e in active_bad_marks(root, r, entries):
             if mark_scope(e) == 'local':
                 ok = stage is not None and e.get('stage', '') == str(stage)
             elif stage is None:

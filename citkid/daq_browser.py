@@ -559,7 +559,7 @@ class StoreBrowserWindow(QtWidgets.QMainWindow):
         if self.root is not None:
             for r, entries in sorted(dl.tone_marks(self.root).items()):
                 active = {e['created'] + e.get('stage', '') for e in
-                          dl.active_bad_marks(self.root, r)}
+                          dl.active_bad_marks(self.root, r, entries)}
                 for e in entries:
                     self._mark_rows.append(
                         (r, e, e['kind'] == 'bad' and

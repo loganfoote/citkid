@@ -473,12 +473,13 @@ The controls, for each row:
   is the target only. With more, the listed neighbors closest to the
   tone go in first, then the best unlisted ones in the sweep. It starts
   at the number the automatic fit used.
-- **window:** in linewidths of the tone; off (0) is the whole sweep.
 - **drawn fit range:** hold Shift and drag in the sweep plot, as in the
   IQ fit panel, to fit any range you choose (it need not be centred on
-  the tone), then Run. It replaces the window until you press Reset
-  Mask. It is saved per row (`pole_fit_lo`, `pole_fit_hi` in Hz; 0 is
-  unset).
+  the tone), then Run. The model, the lineshape correction and the
+  checks use only that range. Reset Mask fits the whole sweep. It is
+  saved per row (`pole_fit_lo`, `pole_fit_hi` in Hz; 0 is unset). A
+  refit in the window never uses `FIT_SPAN_LW`, which is for the
+  automatic fit only.
 - **lineshape correction:** ticked by default (`pole_correct`). Untick
   it, then Run, to use the pole model alone for the row. In simulation
   the correction fixes amplifier compression and lineshape distortion,
@@ -491,7 +492,7 @@ by choosing a fit: mark the tone bad, or re-measure.
 
 Rows already fitted keep their fit when a calibration is continued. To
 refit every row with a new `FIT_SPAN_LW`, start a new calibration
-(`--new`); to refit some rows, change them in the window.
+(`--new`); to refit some rows, draw a fit range in the window.
 
 ## Settings
 
@@ -500,7 +501,7 @@ refit every row with a new `FIT_SPAN_LW`, start a new calibration
 | Setting | Meaning |
 |---|---|
 | `CALIBRATE`, `CALIBRATION_NAME`, `F_AVG`, `INTERACTIVE` | As 5a |
-| `FIT_SPAN_LW` | The fit window: fit only within this many linewidths of the tone (the model, the lineshape correction and the checks); 0: the whole fine sweep. Each row can be changed in the window |
+| `FIT_SPAN_LW` | The fit window: fit only within this many linewidths of the tone (the model, the lineshape correction and the checks); 0: the whole fine sweep. For the automatic fit only: a refit in the window uses the drawn fit range or the whole sweep |
 | `PARAMS` | As 5a; the parameters are `pole_decision` (every row's default: 0 auto, or n from 1 to 5 for exactly n resonances), `pole_max_extra` (most unlisted resonances auto searches for, default 0: on real sweeps an extra pole was nearly always one line split in two, so set a real double's count by hand), `pole_fit_span_lw` (as `FIT_SPAN_LW`, which it overrides) and `pole_correct` (1: lineshape correction, the default; 0: off) |
 | `REVIEW` | `'flagged'`: the window shows only the flagged rows; `'all'`: every row, flagged first |
 | `USE_TONES` | Tell the fit every row's tones, so a neighbor with its own tone is recognized (`driven_neighbor`) |

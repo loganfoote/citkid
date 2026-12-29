@@ -204,7 +204,7 @@ def registry(grp):
         return None, ''
     return root, str(grp.path)
 
-def record(root, res_idx, kind, text, stage, scope = None):
+def record(root, res_idx, kind, text, stage, scope = None, tuning = None):
     """
     Write a mark to the registry unless it repeats the resonator's last
     entry (the same kind, text and stage), so a window that saves on
@@ -219,6 +219,8 @@ def record(root, res_idx, kind, text, stage, scope = None):
     stage (str): the group the user was working in.
     scope (str or None): 'global' or 'local'. Default None: the
         stage's default; a clear takes the active mark's.
+    tuning (str or None): the stage's tuning, if already known (saves
+        reading the store). Default None: ``daq_layout.mark_tuning``.
 
     Returns:
     written (bool): True if an entry was written.
@@ -238,7 +240,7 @@ def record(root, res_idx, kind, text, stage, scope = None):
             return False
         dl.clear_tone_mark(root, res_idx, text, stage, scope)
         return True
-    dl.add_tone_mark(root, res_idx, kind, text, stage, scope)
+    dl.add_tone_mark(root, res_idx, kind, text, stage, scope, tuning)
     return True
 
 def current_reason(root, res_idx, stage = None):
@@ -259,25 +261,7 @@ def current_reason(root, res_idx, stage = None):
     entry = dl.bad_tones(root, stage).get(int(res_idx))
     return None if entry is None else str(entry.get('text') or '')
 
-def current_reason(root, res_idx, stage = None):
-    """
-    Return the reason a tone is marked bad with, for a stage, or None.
-
-    Parameters:
-    root (zarr.Group or None): the store root (``registry``).
-    res_idx (int): the resonator.
-    stage (str or None): the stage. Default None.
-
-    Returns:
-    reason (str or None): the mark's text, or None if not marked bad.
-    """
-    from ... import daq_layout as dl
-    if root is None:
-        return None
-    entry = dl.bad_tones(root, stage).get(int(res_idx))
-    return None if entry is None else str(entry.get('text') or '')
-
-def mark_label(root, res_idx, stage = None):
+def mark_label(root, res_idx, stage = None, tuning = None):
     """
     Describe a resonator's registry state in a few words, for a status
     line: its bad reason (the mark that applies at the stage), or how
@@ -288,6 +272,8 @@ def mark_label(root, res_idx, stage = None):
     res_idx (int): resonator index.
     stage (str or None): the stage asking (``daq_layout.bad_tones``).
         Default None: any global mark.
+    tuning (str or None): the stage's tuning, if already known (saves
+        reading the store). Default None: ``daq_layout.mark_tuning``.
 
     Returns:
     text (str): e.g. 'BAD: double resonance (tune0/power_fits)',
@@ -296,7 +282,7 @@ def mark_label(root, res_idx, stage = None):
     from ... import daq_layout as dl
     if root is None:
         return ''
-    bad = dl.bad_tones(root, stage).get(int(res_idx))
+    bad = dl.bad_tones(root, stage, tuning).get(int(res_idx))
     notes = [e for e in dl.tone_marks(root, res_idx) if e['kind'] == 'note']
     parts = []
     if bad is not None:

@@ -22,6 +22,29 @@ def qapp():
     return get_qapp()
 
 
+def test_bad_tones_reads_the_marks_once(tmp_path, monkeypatch):
+    """
+    ``bad_tones`` reads the registry once, not once per resonator (each
+    read is a metadata read, slow on a network drive), with the same
+    result; a known tuning is passed through ``mark_label``.
+    """
+    root = zarr.open_group(tmp_path / 's.zarr', mode = 'a')
+    for r in range(20):
+        dl.add_tone_mark(root, r, 'bad', f'r{r}', 'tune0/tones')
+    dl.add_tone_mark(root, 3, 'clear', '', 'tune0/tones')
+    calls = []
+    read = dl.tone_marks
+    monkeypatch.setattr(dl, 'tone_marks',
+                        lambda *a, **k: calls.append(a) or read(*a, **k))
+    bad = dl.bad_tones(root, 'tune0/tones', tuning = 'tune0')
+    assert len(calls) == 1
+    assert set(bad) == set(range(20)) - {3}
+    calls.clear()
+    assert marks.mark_label(root, 5, 'tune0/tones', 'tune0') == 'BAD: ' + \
+        dl.bad_reason(bad[5])
+    assert len(calls) == 2         # bad_tones once, the notes once
+
+
 def test_registry_and_record(tmp_path):
     """
     A zarr group of a store gives the writable root and its path; a mock
@@ -75,8 +98,11 @@ def test_dialogs(qapp, monkeypatch):
     assert marks.ask_reason(None, 'Mark res 1 bad') == dl.BAD_REASONS[0]
     assert 'shallow resonance' in dl.BAD_REASONS
     assert 'amplifier noise' in dl.BAD_REASONS
+    assert 'bifurcated' in dl.BAD_REASONS
     assert marks.ask_reason(None, 'Mark res 1 bad',
                             current = 'high noise') == 'high noise'
+    assert marks.ask_reason(None, 'Mark res 1 bad',
+                            current = 'bifurcated') == 'bifurcated'
     assert marks.ask_reason(None, 't', reasons = ('x', 'y')) == 'x'
     assert marks.ask_note(None, 'Note', text = '  a note ') == 'a note'
     assert marks.ask_note(None, 'Note') is None

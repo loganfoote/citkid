@@ -349,6 +349,11 @@ class StepPanel(QtWidgets.QWidget):
     marked_bad = QtCore.pyqtSignal(object)
     #: Scope of the tone mark the window records for Bad Data
     bad_scope = 'global'
+    #: True: on moving to a row whose outputs exist (in memory or saved),
+    #: show them instead of rerunning the steps, prefetched or not (a
+    #: review of saved fits: no refit, nothing to save on leaving).
+    #: False (default): rerun unless the row was prefetched
+    show_saved_on_nav = False
     #: Emitted when the user clicks "Run +" to run this panel and all following.
     run_from_here = QtCore.pyqtSignal()
 
@@ -2026,9 +2031,31 @@ class InteractiveAnalysisWindow(QtWidgets.QMainWindow):
         Returns:
         written (bool): True if an entry was written.
         """
-        root, stage = _marks.registry(self._ds_root())
+        root, stage, tuning = self._registry()
         return _marks.record(root, self._res_idx(), kind, text, stage,
-                             scope)
+                             scope, tuning)
+
+    def _registry(self):
+        """
+        Return the store root, stage and tuning of the tone marks
+        (``marks.registry``, ``daq_layout.mark_tuning``), kept for the
+        DataSet's group: opening the root and finding the tuning read the
+        store, which is slow on a network drive.
+
+        Returns:
+        root (zarr.Group or None): the store root, or None.
+        stage (str): the DataSet's group path ('' without a registry).
+        tuning (str or None): the stage's tuning.
+        """
+        from ... import daq_layout as dl
+        grp = self._ds_root()
+        cache = getattr(self, '_registry_cache', None)
+        if cache is not None and cache[0] is grp:
+            return cache[1]
+        root, stage = _marks.registry(grp)
+        tuning = None if root is None else dl.mark_tuning(root, stage)
+        self._registry_cache = (grp, (root, stage, tuning))
+        return root, stage, tuning
 
     def _ds_root(self):
         """
@@ -2047,10 +2074,10 @@ class InteractiveAnalysisWindow(QtWidgets.QMainWindow):
         label = getattr(self, '_marks_label', None)
         if label is None:
             return
-        root, stage = _marks.registry(self._ds_root())
+        root, stage, tuning = self._registry()
         r = self._res_idx()
         label.setText('' if root is None or r is None
-                      else _marks.mark_label(root, r, stage))
+                      else _marks.mark_label(root, r, stage, tuning))
 
     def _auto_initialize_all(self):
         """Initialise every panel in order so upstream data is always ready."""
@@ -2116,7 +2143,8 @@ class InteractiveAnalysisWindow(QtWidgets.QMainWindow):
             )
             if has_per_row:
                 panel.on_data_idx_changing()
-                if is_prefetched and panel._outputs_exist():
+                if ((is_prefetched or panel.show_saved_on_nav)
+                        and panel._outputs_exist()):
                     # Results are already in the DS cache — just render them.
                     # Do not mark dirty here: prefetch is read-only and should
                     # not create new unsaved pipeline outputs.
@@ -2311,7 +2339,7 @@ class InteractiveAnalysisWindow(QtWidgets.QMainWindow):
 
 def run_interactive(
     AR, panels=None, start_idx=0, data_idxs=None, title="Interactive Analysis",
-    ui_scale=1.0, plot_scale=1.0,
+    ui_scale=1.0, plot_scale=1.0, window_cls=None,
 ):
     """
     Build and show an InteractiveAnalysisWindow, then start the Qt event loop.
@@ -2332,6 +2360,8 @@ def run_interactive(
         when the interface is too large.
     plot_scale (float): Scales the minimum height of every plot area
         independently of text. 1.0 is the default.
+    window_cls (type or None): A subclass of InteractiveAnalysisWindow to
+        build. None (default): InteractiveAnalysisWindow.
 
     Returns:
     win (InteractiveAnalysisWindow): The window, returned after it is closed
@@ -2354,7 +2384,8 @@ def run_interactive(
         else:
             normalized.append(tuple(p))
 
-    win = InteractiveAnalysisWindow(
+    cls = InteractiveAnalysisWindow if window_cls is None else window_cls
+    win = cls(
         AR, normalized, start_idx=start_idx, data_idxs=data_idxs, title=title,
         ui_scale=ui_scale, plot_scale=plot_scale,
     )

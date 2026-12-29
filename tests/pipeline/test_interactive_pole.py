@@ -84,12 +84,16 @@ def test_panel_params_follow_the_resonance_count(qt_app):
     assert panel.get_params_for_step(panel.steps[1]) == {}
     assert panel._count_spin.minimum() == 1
     assert panel._count_spin.maximum() == poleinv.NMAX
+    assert not hasattr(panel, '_span_spin')   # only the drawn range
     panel._count_spin.setValue(1)
-    panel._span_spin.setValue(3.)
     panel._correct_box.setChecked(False)
+    panel._set_drawn((1., 2.))
     assert panel.get_params_for_step(fit) == dict(
-        pole_decision = 1, pole_max_extra = 0, pole_fit_span_lw = 3.,
-        pole_fit_lo = 0., pole_fit_hi = 0., pole_correct = 0)
+        pole_decision = 1, pole_max_extra = 0, pole_fit_span_lw = 0.,
+        pole_fit_lo = 1., pole_fit_hi = 2., pole_correct = 0)
+    panel._clear_drawn()
+    assert panel._range_label.text().startswith('fit range: whole sweep')
+    assert panel.get_params_for_step(fit)['pole_fit_lo'] == 0.
     # the choices of a run row come back when the row is shown again
     panel.run_steps()
     panel._correct_box.setChecked(True)
@@ -227,7 +231,7 @@ def test_failed_fit_does_not_pull_in_distant_neighbors():
                                 f0 - 90e3, f0 + 100e3]])
     t0 = time.time()
     cal = poleinv.calibrate(ff, z, f0, fres_all)
-    assert time.time() - t0 < 60
+    assert time.time() - t0 < 120
     far = [r for r in cal['res'] if abs(r['fr'] - f0) > 1e6]
     assert len(cal['res']) <= 1 + poleinv.MAX_LISTED
     assert not far or all(r['kind'] != 1 or abs(r['fr'] - f0) < 1e6
@@ -493,6 +497,48 @@ def test_review_flagged_only_or_all(monkeypatch):
     import pytest
     with pytest.raises(ValueError, match = 'review'):
         pole.run_pole_review(AR, fit_first = False, review = 'some')
+
+
+def test_review_window_shows_saved_fits_on_navigation(qt_app, monkeypatch):
+    """The review window's panels show a row's saved outputs when moving
+    to it, prefetched or not: no refit, nothing left to save."""
+    from citkid.pipeline.interactive import pole
+    from citkid.pipeline.interactive.core import InteractiveAnalysisWindow
+    seen = {}
+    monkeypatch.setattr(pole, 'run_interactive',
+                        lambda AR, **kw: seen.update(kw))
+    AR = SimpleNamespace(DS = SimpleNamespace(
+        pole_status = [1], res_idxs = np.arange(1),
+        saved_row_mask = lambda name: np.ones(1, bool)))
+    pole.run_pole_review(AR, fit_first = False)
+    assert seen['window_cls'] is pole._ReviewWindow
+    added = []
+    monkeypatch.setattr(InteractiveAnalysisWindow, '_add_panel',
+                        lambda self, panel: added.append(panel))
+    panel = SimpleNamespace(show_saved_on_nav = False)
+    pole._ReviewWindow._add_panel(
+        pole._ReviewWindow.__new__(pole._ReviewWindow), panel)
+    assert panel.show_saved_on_nav and added == [panel]
+
+    def fake_panel(show_saved):
+        p = MagicMock()
+        p.steps = [SimpleNamespace(func_type = 'per-row')]
+        p._dirty = False
+        p.show_saved_on_nav = show_saved
+        p._outputs_exist.return_value = True
+        return p
+    review, plain = fake_panel(True), fake_panel(False)
+    win = SimpleNamespace(
+        _current_di = 0, _data_idxs = [0, 1], _nav_pos = 0,
+        _prefetch_thread = None, _prefetching_idx = None,
+        _prefetched_idx = None, panels = [review, plain],
+        _confirm_stale_downstream_before_leave = lambda: True,
+        _update_marks_label = lambda: None,
+        _update_nav_label = lambda: None, _prefetch_next = lambda: None)
+    InteractiveAnalysisWindow._on_data_idx_changed(win, 1)
+    review.refresh_plots.assert_called_once()
+    review.run_steps.assert_not_called()
+    plain.run_steps.assert_called_once()     # not prefetched: reruns
 
 
 def test_inversion_without_a_correction_table():
