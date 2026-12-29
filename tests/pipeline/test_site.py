@@ -135,6 +135,11 @@ def test_warning_and_rate_flag_html():
     assert site.warning_html('') == '' and site.warning_html(None) == ''
     assert site.warning_html(' <b>x</b> ') == \
         '<p class="warn">&lt;b&gt;x&lt;/b&gt;</p>'
+    # line breaks written in the store browser are kept on the page
+    assert site.warning_html('first\nsecond') == \
+        '<p class="warn">first\nsecond</p>'
+    warn_css = site.CSS[site.CSS.index('.warn {'):]
+    assert 'white-space: pre-line' in warn_css[:warn_css.index('}')]
     items = [dict(name = 'a', rate_flag = True, rate_median = 3.2),
              dict(name = 'b', rate_flag = False, rate_median = 0.5)]
     html = site.rate_flag_html(items)

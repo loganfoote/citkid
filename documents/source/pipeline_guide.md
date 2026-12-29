@@ -449,7 +449,8 @@ raises on failure.
 Other tools:
 
 - `DS.plot(data_idx, plot_type)` and `DS.plot_full_cal(data_idx)`: quick
-  matplotlib plots. `plot_type` is one of `'raw_data'`, `'gain_fit'`,
+  matplotlib plots. `plot_type` is one of `'raw_data'` (|S21|, the IQ
+  plane, and the timestream's I and Q vs time), `'gain_fit'`,
   `'s21_rmv'`, `'circfit'`, `'sparper'`, `'xcal'`, `'iq_fit'`.
 - `DS.write_params(names, data_idx = None)`: save parameters (computing
   calibration parameters if needed), e.g. `DS.write_params(['xt'])` to

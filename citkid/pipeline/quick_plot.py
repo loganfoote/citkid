@@ -21,6 +21,7 @@ from ..xcal.plot import (
     plot_circfit,
     plot_gain_fit,
     plot_nonlinear_iq_fit,
+    plot_raw_data,
     plot_s21,
     plot_sparper,
     plot_xcal,
@@ -31,7 +32,8 @@ DEFAULT_MAX_POINTS = 5000
 
 PlotType = namedtuple('PlotType', ['title', 'func', 'param_names',
                                    'optional', 'defaults', 'n_axes',
-                                   'axes_arg'])
+                                   'axes_arg', 'right'],
+                      defaults=(None,))
 PlotType.__doc__ = """
 One quick-plot type.
 
@@ -45,13 +47,15 @@ defaults (dict): default keyword arguments of ``func`` that callers may
     override through ``**kwargs``.
 n_axes (int): number of axes the plot draws into.
 axes_arg (str): name of ``func``'s axes argument.
+right (float or None): right margin of the panel in inches. None: room
+    for a legend outside the last axes (``_RIGHT``).
 """
 
 PLOT_TYPES = {
     'raw_data': PlotType(
-        'Raw Data', plot_s21, ['ff', 'zf', 'zt', 'fg', 'zg'],
-        frozenset({'zt', 'fg', 'zg'}), {'max_points': DEFAULT_MAX_POINTS},
-        2, 'axs'),
+        'Raw Data', plot_raw_data, ['ff', 'zf', 'zt', 'fg', 'zg', 'dt'],
+        frozenset({'zt', 'fg', 'zg', 'dt'}),
+        {'max_points': DEFAULT_MAX_POINTS}, 3, 'axs', 0.25),
     'gain_fit': PlotType(
         'Gain Fit', plot_gain_fit,
         ['fg', 'zg', 'gain_mask', 'p_amp', 'p_phase'],
@@ -148,7 +152,7 @@ def _plot_args(DS, data_idx, plot_type):
     return args
 
 
-def _panel_axes(fig, n_axes, row, col, nrows, title):
+def _panel_axes(fig, n_axes, row, col, nrows, title, right=None):
     """
     Add one panel's axes at a fixed position, with room for labels and the
     legend to the right of the last axes.
@@ -160,6 +164,8 @@ def _panel_axes(fig, n_axes, row, col, nrows, title):
     row, col (int): panel position (row 0 at the top).
     nrows (int): number of panel rows in the figure.
     title (str): panel title.
+    right (float or None): right margin in inches. None (default): room
+        for a legend outside the last axes (``_RIGHT``).
 
     Returns:
     axs (matplotlib.axes.Axes or np.ndarray of Axes): one Axes if
@@ -167,7 +173,8 @@ def _panel_axes(fig, n_axes, row, col, nrows, title):
     """
     fig_w, fig_h = fig.get_size_inches()
     x0, y0 = col * PANEL_W, (nrows - 1 - row) * PANEL_H
-    width = (PANEL_W - _LEFT - _RIGHT - _GAP * (n_axes - 1)) / n_axes
+    right = _RIGHT if right is None else right
+    width = (PANEL_W - _LEFT - right - _GAP * (n_axes - 1)) / n_axes
     height = PANEL_H - _BOTTOM - _TOP
     axs = [
         fig.add_axes([(x0 + _LEFT + i * (width + _GAP)) / fig_w,
@@ -264,7 +271,7 @@ def plot(DS, data_idx, plot_type, title=None, **kwargs):
     args = _plot_args(DS, data_idx, plot_type)
     fig, _ = _panels_figure(1, 1)
     axs = _panel_axes(fig, spec.n_axes, 0, 0, 1,
-                      spec.title if title is None else title)
+                      spec.title if title is None else title, spec.right)
     _draw(spec, args, kwargs, axs)
     return fig, axs
 
@@ -318,7 +325,7 @@ def plot_full_cal(DS, data_idx, plot_types=None, as_figure=False, **kwargs):
     for i, (plot_type, args) in enumerate(panels):
         spec = PLOT_TYPES[plot_type]
         axs = _panel_axes(fig, spec.n_axes, i // ncols, i % ncols, nrows,
-                          spec.title)
+                          spec.title, spec.right)
         try:
             _draw(spec, args, kwargs, axs)
         except Exception as exc:

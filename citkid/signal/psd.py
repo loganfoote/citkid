@@ -77,6 +77,8 @@ def bin_psd(
 
     Returns:
     binned_data (list): Binned arrays corresponding to each input array.
+        If no frequency is above fmin, the arrays unbinned (DC removed,
+        pulse tubes filtered if asked).
     """
     f = np.asarray(f)
     data = [np.asarray(x) for x in data]
@@ -85,6 +87,10 @@ def bin_psd(
     if filter_pt_n is not None:
         data = [data[0]] + [filter_pt(f, d, filter_pt_n, pt_frequency)
                             for d in data[1:]]
+    if not len(f) or max(f) <= fmin:
+        # nothing above fmin to bin: the spectrum unbinned (DC removed and
+        # any pulse-tube filtering applied)
+        return data
     ix = f < fmin
     f0, data0 = f[ix], [d[ix] for d in data]
     # Create logarithmically spaced bins, and remove bins that don't have data

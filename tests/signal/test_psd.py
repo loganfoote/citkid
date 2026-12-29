@@ -111,6 +111,25 @@ def test_bin_psd_filters_pulse_tubes_but_not_frequencies():
     np.testing.assert_allclose(f_out[:low.sum()], f[low])
     assert np.max(y_out) < 2
 
+
+def test_bin_psd_all_below_fmin_returns_unbinned():
+    """
+    A spectrum entirely at or below fmin comes back unbinned, DC removed
+    (GitHub issue 33: it raised ValueError).
+    """
+    x = np.tile([1., 0., -1., 0.], 64)
+    for dt in (0.25, 1 / 6):  # top frequency 2 Hz, then exactly 3 Hz
+        f, p = psd.get_psd(x, dt, return_freqs = True)
+        fb, pb = psd.bin_psd(f, [f, p])
+        np.testing.assert_allclose(fb, f[1:])
+        np.testing.assert_allclose(pb, p[1:])
+    # pulse tubes are still filtered
+    f = np.linspace(0, 2.5, 251)
+    y = np.ones_like(f)
+    y[np.argmin(abs(f - 1.0))] = 1e3
+    fb, yb = psd.bin_psd(f, [f, y], filter_pt_n = 2, pt_frequency = 1.0)
+    assert len(fb) == len(f) - 1 and np.max(yb) < 2
+
 ################################################################################
 ################################### filter_pt #################################
 ################################################################################

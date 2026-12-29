@@ -60,7 +60,7 @@ def _titles(fig):
 
 
 @pytest.mark.parametrize('plot_type, n_axes', [
-    ('raw_data', 2), ('gain_fit', 2), ('s21_rmv', 2), ('circfit', 1),
+    ('raw_data', 3), ('gain_fit', 2), ('s21_rmv', 2), ('circfit', 1),
     ('sparper', 1), ('xcal', 2),
 ])
 def test_plot_each_ts_type(ts_dataset, plot_type, n_axes):
@@ -97,6 +97,35 @@ def test_plot_thins_the_timestream(ts_dataset):
     assert noise_points(axs) == [NT]
 
 
+def test_raw_data_plots_i_and_q_vs_time(ts_dataset):
+    """GitHub issue 31: the raw-data plot has the timestream's I and Q
+    against time (s, from dt), thinned like the IQ plot."""
+    _, axs = ts_dataset.plot(0, 'raw_data', max_points=None)
+    ax = axs[2]
+    assert ax.get_xlabel() == 'Time (s)'
+    lines = {line.get_label(): line for line in ax.lines}
+    assert set(lines) == {'I', 'Q'}
+    zt = np.asarray(ts_dataset.zt[0])
+    dt = float(quick_plot._row_value(ts_dataset, 'dt', 0))
+    np.testing.assert_allclose(lines['I'].get_ydata(), zt.real)
+    np.testing.assert_allclose(lines['Q'].get_ydata(), zt.imag)
+    np.testing.assert_allclose(lines['I'].get_xdata()[1], dt)
+    _, axs = ts_dataset.plot(0, 'raw_data', max_points=500)
+    assert len(axs[2].lines[0].get_xdata()) == min(500, NT)
+
+
+def test_raw_data_without_a_timestream():
+    """Without a timestream the time plot says so; without dt it plots
+    against sample number."""
+    from citkid.xcal.plot import plot_raw_data
+    f = np.linspace(1e8, 1.001e8, 50)
+    z = np.exp(1j * f / 1e5)
+    _, axs = plot_raw_data(f, z)
+    assert axs[2].texts[0].get_text() == 'no timestream'
+    _, axs = plot_raw_data(f, z, zt = z[:20])
+    assert axs[2].get_xlabel() == 'Sample'
+
+
 def test_plot_options_reach_the_plot_function(ts_dataset):
     _, ax = ts_dataset.plot(0, 'sparper', nbins=10)
     assert len(ax.lines[0].get_xdata()) <= 10
@@ -113,7 +142,7 @@ def test_full_cal_ts_returns_png_and_skips_missing_types(ts_dataset):
                       'sparper', 'xcal'):
         assert quick_plot.PLOT_TYPES[plot_type].title in titles
     assert 'data_idx 0  (no data for: iq_fit)' in titles
-    assert len(fig.axes) == 2 + 2 + 2 + 1 + 1 + 2
+    assert len(fig.axes) == 3 + 2 + 2 + 1 + 1 + 2
 
 
 def test_full_cal_iq_dataset(iq_dataset):

@@ -49,18 +49,22 @@ def remove_cosmic_rays(
     iranges = [[istarts[i], iends[i]] for i in range(len(istarts))]
     # Merge overlapping iranges
     iranges = remove_overlaps(iranges)
-    # fix iranges on edge of data
+    # fix iranges on edge of data (the end is exclusive)
     for index, ir in enumerate(iranges):
         if ir[0] < 0:
             iranges[index][0] = 0
-        if ir[1] >= len(theta):
-            iranges[index][1] = len(theta) - 1
+        if ir[1] > len(theta):
+            iranges[index][1] = len(theta)
     # Average data before and after iranges
     theta_rmvd = theta.copy()
     A_rmvd = A.copy()
     for irange in iranges:
         # determine indices of data before and after the data to cut
         ilen = irange[1] - irange[0]
+        if ilen <= 0:
+            # nothing to cut (e.g. cr_removal_time below one sample, or a
+            # peak at the end of the data)
+            continue
         ibef = [max(0, irange[0] - ilen - 1), max(0, irange[0] - 1)]
         iaft = [min(len(theta), irange[1]), min(len(theta), irange[1] + ilen)]
         nbef = ibef[1] - ibef[0]
@@ -77,10 +81,36 @@ def remove_cosmic_rays(
         elif length_diff < 0: # data before is too short
             theta_aft = np.concatenate([theta_aft, theta_bef[:-length_diff]])
             A_aft = np.concatenate([A_aft, A_bef[:-length_diff]])
-        theta_rmvd[irange[0]: irange[1]] = np.nanmean([theta_bef, theta_aft],
-                                                    axis = 0)
-        A_rmvd[irange[0]: irange[1]] = np.nanmean([A_bef, A_aft], axis = 0)
+        theta_rmvd[irange[0]: irange[1]] = _fill(theta_bef, theta_aft, ilen)
+        A_rmvd[irange[0]: irange[1]] = _fill(A_bef, A_aft, ilen)
     return cr_indices, theta_rmvd, A_rmvd
+
+def _fill(bef, aft, n):
+    """
+    Values to put in a cut range: the mean of the data before and after it,
+    sample by sample, from the finite values only. Where neither side has
+    a finite value the fill is NaN, with no "Mean of empty slice" warning
+    (GitHub issue 22). If the two sides are shorter than the range (both
+    ends of the data within reach), the mean of everything finite fills
+    it.
+
+    Parameters:
+    bef, aft (array-like): data before and after the range, equal lengths.
+    n (int): length of the range.
+
+    Returns:
+    fill (np.array): n values, or one value to broadcast.
+    """
+    stack = np.array([bef, aft], dtype = float)
+    if stack.shape[1] != n:
+        good = stack[np.isfinite(stack)]
+        return np.array([good.mean() if good.size else np.nan])
+    finite = np.isfinite(stack)
+    count = finite.sum(axis = 0)
+    total = np.where(finite, stack, 0.).sum(axis = 0)
+    fill = np.full(stack.shape[1], np.nan)
+    np.divide(total, count, out = fill, where = count > 0)
+    return fill
 
 ################################################################################
 ######################### Utility functions ####################################

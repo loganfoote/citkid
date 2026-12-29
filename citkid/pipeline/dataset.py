@@ -844,7 +844,8 @@ class DataSet:
         Parameters:
         data_idx (int): row to plot.
         plot_type (str): one of 'raw_data', 'gain_fit', 's21_rmv', 'circfit',
-            'sparper', 'xcal', 'iq_fit'.
+            'sparper', 'xcal', 'iq_fit'. 'raw_data' shows |S21|, the IQ
+            plane, and the timestream's I and Q vs time.
         title (str or None): figure title. None (default) uses the plot
             type's title.
         **kwargs: options of the plot function, e.g. ``max_points``
