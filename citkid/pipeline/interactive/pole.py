@@ -628,18 +628,48 @@ class PoleFitPanel(StepPanel):
         outputs (dict): every output of fit_pole and
             get_pole_theta_offset.
         """
-        res, bg, target, status, flags, info, radius, corr = \
-            poleinv._nan_table()
-        return dict(pole_res = res, pole_bg = bg, pole_target = target,
-                    pole_status = status, pole_flags = flags,
-                    pole_info = info, circ_radius = radius, pole_corr = corr,
-                    theta_phase_offset = np.nan)
+        return bad_outputs()
+
+
+def bad_outputs():
+    """
+    The outputs of a row marked bad (Bad Data): no resonances, target -1,
+    status rejected.
+
+    Returns:
+    outputs (dict): every output of fit_pole and get_pole_theta_offset.
+    """
+    res, bg, target, status, flags, info, radius, corr = \
+        poleinv._nan_table()
+    return dict(pole_res = res, pole_bg = bg, pole_target = target,
+                pole_status = status, pole_flags = flags,
+                pole_info = info, circ_radius = radius, pole_corr = corr,
+                theta_phase_offset = np.nan)
+
+
+def _marked_bad(DS, row):
+    """
+    True if a row was marked bad (Bad Data: target -1).
+
+    Parameters:
+    DS (DataSet): the DataSet.
+    row (int): the row.
+
+    Returns:
+    bad (bool): False if the DataSet has no ``pole_target``.
+    """
+    try:
+        return int(DS.pole_target[row]) < 0
+    except Exception:
+        return False
 
 
 def review_order(DS):
     """
     Rows in review order: flagged rows and those with no calibration
-    (rejected, or not fitted) first, by row, then the rest.
+    (rejected by an older version, or not fitted) first, by row, then the
+    rest. Rows already marked bad (by hand, or ``mark_bifurcated_bad``)
+    are decided, so they go with the rest.
 
     Parameters:
     DS (DataSet): a DataSet with ``pole_status`` for its rows.
@@ -652,8 +682,105 @@ def review_order(DS):
     first, rest = [], []
     for row in range(len(have)):
         status = int(DS.pole_status[row]) if have[row] else -1
-        (rest if status == 0 else first).append(row)
+        done = status == 0 or (have[row] and _marked_bad(DS, row))
+        (rest if done else first).append(row)
     return first + rest, len(first)
+
+
+def bifurcated_only_rows(DS):
+    """
+    The rows flagged only ``bifurcated``: the fit succeeded and no other
+    check failed.
+
+    Parameters:
+    DS (DataSet): a fitted DataSet (``pole_status``, ``pole_flags``,
+        ``pole_target``).
+
+    Returns:
+    rows (list of int): the rows, not yet marked bad.
+    """
+    have = DS.saved_row_mask('pole_status')
+    only = 1 << poleinv.FLAG_NAMES.index('bifurcated')
+    flagged = poleinv.STATUS.index('flagged')
+    return [row for row in range(len(have))
+            if have[row] and int(DS.pole_status[row]) == flagged
+            and int(DS.pole_flags[row]) == only
+            and not _marked_bad(DS, row)]
+
+
+def mark_rows_bad(AR, rows):
+    """
+    Mark rows bad without the window, as Bad Data does: the bad outputs
+    of fit_pole and get_pole_theta_offset are saved, and everything
+    computed from them for these rows (later outputs, calibration
+    products) is dropped from memory and zarr.
+
+    Parameters:
+    AR (AnalysisRunner): runner with the 'ts_pole' analysis.
+    rows (list of int): the rows.
+    """
+    if not len(rows):
+        return
+    DS = AR.DS
+    arr = np.asarray(rows, dtype = np.int32)
+    values = bad_outputs()
+    producers = {}
+    for name in values:
+        step = next((s for s in AR.analysis_steps
+                     if name in s.return_names), None)
+        if step is not None:
+            producers[name] = step
+    downstream, delete = set(), set()
+    for step in {s.name: s for s in producers.values()}.values():
+        scope, index = AR._resolve_step_scope(step)
+        plan = AR._build_invalidation_plan(step, {}, arr, scope, index)
+        downstream.update(plan['memory_invalidate'])
+        delete.update(plan['zarr_delete'])
+    names = list(producers)
+    downstream.difference_update(names)
+    delete.difference_update(names)
+    DS.invalidate_memory_params(sorted(downstream) + names, data_idx = arr)
+    for name in names:
+        step = producers[name]
+        scope, index = AR._resolve_step_scope(step)
+        DS._store_param(name, [values[name]] * len(arr), is_global = False,
+                        data_idx = arr, pipeline_scope = scope,
+                        step_name = step.name, step_index = index,
+                        save = False)
+    if delete:
+        DS.delete_saved_params(sorted(delete), data_idx = arr)
+    for name in names:
+        DS._write_per_row_param(name, data_idx = arr)
+
+
+def mark_bifurcated_bad(AR, reason = 'bifurcated'):
+    """
+    Mark every row flagged only ``bifurcated`` bad (``mark_rows_bad``)
+    and record it in the store's tone marks (global, as Bad Data), so the
+    review window skips these rows.
+
+    Parameters:
+    AR (AnalysisRunner): runner with the 'ts_pole' analysis, fitted.
+    reason (str): the tone marks' reason. Default 'bifurcated'.
+
+    Returns:
+    rows (list of int): the rows marked.
+    """
+    from citkid import daq_layout as dl
+    from . import marks
+    DS = AR.DS
+    rows = bifurcated_only_rows(DS)
+    if not rows:
+        return rows
+    mark_rows_bad(AR, rows)
+    root, stage = marks.registry(getattr(DS, 'root', None))
+    if root is not None:
+        tuning = dl.mark_tuning(root, stage)
+        res_idxs = np.asarray(DS.res_idxs[:])
+        for row in rows:
+            marks.record(root, int(res_idxs[row]), 'bad', reason, stage,
+                         'global', tuning)
+    return rows
 
 
 class _ReviewWindow(InteractiveAnalysisWindow):

@@ -721,7 +721,11 @@ class StepPanel(QtWidgets.QWidget):
         def write():
             """
             Save the user parameters, then the outputs (no Qt calls).
+            A step this runner never executed (e.g. a row marked bad while
+            its saved fit was shown) has its in-memory outputs written
+            directly: Bad Data has already deleted the saved ones.
             """
+            executed = getattr(AR, '_step_state', None)
             for step, step_di, user_params in plan:
                 if not user_params:
                     continue
@@ -735,7 +739,13 @@ class StepPanel(QtWidgets.QWidget):
                     step_index=step_index,
                 )
             for step, step_di, _ in plan:
-                AR.save_step_outputs(step, data_idx=step_di)
+                if isinstance(executed, dict) and step.name not in executed:
+                    AR.DS.write_params(
+                        list(step.return_names),
+                        data_idx=(None if step_di is None
+                                  else np.atleast_1d(step_di)))
+                else:
+                    AR.save_step_outputs(step, data_idx=step_di)
 
         run_responsive(write)
         self._dirty = False

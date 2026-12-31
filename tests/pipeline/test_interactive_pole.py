@@ -182,6 +182,26 @@ def test_review_order_puts_flagged_rows_first():
     assert n_first == 3
 
 
+def test_bifurcated_only_rows_and_marked_rows_in_review():
+    """Rows flagged only bifurcated are picked (not with another flag,
+    not ok, not already marked bad); rows marked bad are not reviewed
+    again with 'flagged' and come last."""
+    from citkid.pipeline.interactive.pole import bifurcated_only_rows
+    bif = 1 << poleinv.FLAG_NAMES.index('bifurcated')
+    nrm = 1 << poleinv.FLAG_NAMES.index('nrmse')
+
+    class _DS:
+        pole_status = [1, 1, 0, 2, 1, 1]
+        pole_flags = [bif, bif | nrm, 0, 0, bif, nrm]
+        pole_target = [0, 0, 0, -1, 0, 0]
+
+        def saved_row_mask(self, name):
+            return np.array([True, True, True, True, False, True])
+    assert bifurcated_only_rows(_DS()) == [0]
+    rows, n_first = review_order(_DS())
+    assert rows == [0, 1, 4, 5, 2, 3] and n_first == 4
+
+
 def test_lineshape_correction_is_small_for_a_model_sweep():
     """A sweep the model describes: the correction stays at the noise."""
     table = _row()[3]
@@ -539,6 +559,27 @@ def test_review_window_shows_saved_fits_on_navigation(qt_app, monkeypatch):
     review.refresh_plots.assert_called_once()
     review.run_steps.assert_not_called()
     plain.run_steps.assert_called_once()     # not prefetched: reruns
+
+
+def test_save_outputs_of_steps_not_executed(qt_app):
+    """A row marked bad while its saved fit was shown (its steps never ran
+    in this runner) writes the in-memory bad outputs directly instead of
+    failing; executed steps save through the runner."""
+    from citkid.pipeline.interactive.core import StepPanel
+    ran = SimpleNamespace(name = 'fit_gain', func_type = 'per-row',
+                          return_names = ('p_amp', 'p_phase'))
+    shown = SimpleNamespace(name = 'fit_pole', func_type = 'per-row',
+                            return_names = ('pole_res',))
+    AR = MagicMock()
+    AR._step_state = {'fit_gain': {}}
+    panel = SimpleNamespace(AR = AR, steps = [ran, shown], data_idx = 3,
+                            _dirty = True,
+                            get_params_for_step = lambda step: {})
+    StepPanel.save_outputs(panel)
+    AR.save_step_outputs.assert_called_once_with(ran, data_idx = 3)
+    names, kw = AR.DS.write_params.call_args
+    assert names == (['pole_res'],) and list(kw['data_idx']) == [3]
+    assert panel._dirty is False
 
 
 def test_inversion_without_a_correction_table():

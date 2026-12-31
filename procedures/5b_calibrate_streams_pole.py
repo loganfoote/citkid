@@ -15,6 +15,12 @@ flagged ones first ('all'). There you can draw the fit range (Shift +
 drag), fit a fixed number of resonances (e.g. mark a row as double), or
 mark a tone bad (Bad Data) if it cannot be recovered.
 
+With BAD_BIFURCATED (or --bad-bifurcated), every row whose only flag is
+bifurcated (the fit succeeded and no other check failed) is marked bad
+after the automatic fit, as Bad Data would, with reason 'bifurcated' in
+the store's tone marks; the review window then skips it (rows already
+marked bad are not reviewed again; --review all shows them last).
+
 Outputs per sample (apply_stream_calibration): xt (the full inversion,
 for PSDs and pulse heights), xt_hybrid (lower readout noise on a nonlinear
 resonator, but biased when its dissipation moves), xit (dissipation, Im x,
@@ -31,6 +37,7 @@ Usage:
     python 5b_calibrate_streams_pole.py --device deviceA --review all
     python 5b_calibrate_streams_pole.py --device deviceA --fit-span-lw 3
     python 5b_calibrate_streams_pole.py --device deviceA --compressed
+    python 5b_calibrate_streams_pole.py --device deviceA --bad-bifurcated
 """
 import argparse
 import os
@@ -63,6 +70,7 @@ INTERACTIVE = True
 REVIEW = 'flagged'
 USE_TONES = True
 COMPRESSED = False
+BAD_BIFURCATED = False
 
 NOTES = """
 """
@@ -109,6 +117,10 @@ def parse_args(argv = None):
                    default = COMPRESSED,
                    help = 'the readout was compressing: mark the '
                    'calibration, so the report warns (see COMPRESSED)')
+    p.add_argument('--bad-bifurcated', action = 'store_true',
+                   default = BAD_BIFURCATED,
+                   help = 'mark rows flagged only bifurcated bad after the '
+                   'automatic fit, and leave them out of the review')
     p.add_argument('--notes', default = NOTES,
                    help = 'notes saved with the data (quote multi-line text)')
     return p.parse_args(argv)
@@ -222,6 +234,12 @@ def main(args):
                             param_overrides = overrides)
         nrows = len(DS.res_idxs[:])
         print(f'{name}: {nrows} rows from {len(g["sources"])} sources')
+        if args.bad_bifurcated:
+            from citkid.pipeline.interactive.pole import mark_bifurcated_bad
+            AR.execute_remaining(verbose = True)
+            marked = mark_bifurcated_bad(AR)
+            print(f'{name}: {len(marked)} rows flagged only bifurcated '
+                  'marked bad (reason: bifurcated)')
         if INTERACTIVE and not args.no_gui:
             from citkid.pipeline.interactive import run_pole_review
             run_pole_review(AR, title = f'Calibrate {cal.path}/{name} '

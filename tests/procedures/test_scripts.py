@@ -1229,6 +1229,57 @@ def test_05c_calibrate_streams_fixed_theta(tmp_path, monkeypatch, capsys):
     assert site.CAL_METHOD_TEXT['theta_fixed'].startswith('5c')
 
 
+def test_05b_bad_bifurcated(tmp_path, monkeypatch, capsys):
+    """
+    --bad-bifurcated marks the rows flagged only bifurcated bad after the
+    automatic fit, as Bad Data: bad outputs saved (target -1, rejected),
+    a global 'bifurcated' tone mark, and the review leaves them out.
+    """
+    from citkid.crs.procedures import stream_tone_sets
+    from citkid.pipeline.interactive import pole
+    from citkid.pipeline.stream_sources import open_calibration
+    from citkid.xcal import poleinv
+    from ..crs.test_streaming import make_crs, make_tuning
+    crs = make_crs()
+
+    async def take():
+        """
+        Take a stage-6 run.
+
+        Returns:
+        tune (zarr.Group): the tuning.
+        """
+        await crs.attach()
+        _, tune = make_tuning(tmp_path, crs)
+        await stream_tone_sets(crs, tune, 'dark6', 1., 6, npoints_fine = 200,
+                               npoints_gain = 20, verbose = False)
+        return tune
+
+    asyncio.run(take())
+    m = load_script('5b_calibrate_streams_pole.py')
+    monkeypatch.setattr(m, 'CALIBRATE', [dict(name = 'dark6', chunks = 1)])
+    # the simulated rows are not bifurcated: pretend row 1 is the only one
+    monkeypatch.setattr(pole, 'bifurcated_only_rows', lambda DS: [1])
+    argv = ['--store', str(tmp_path / 's.zarr'), '--no-gui',
+            '--bad-bifurcated']
+    ds = m.main(m.parse_args(argv))
+    assert 'marked bad (reason: bifurcated)' in capsys.readouterr().out
+    name = next(n for n in ds if not n.endswith('_caltones'))
+    root = dl.open_store(tmp_path / 's.zarr')
+    DS = open_calibration(root, 'ts_cal0')[name]['DS']
+    assert int(DS.pole_target[1]) == -1
+    assert poleinv.STATUS[int(DS.pole_status[1])] == 'rejected'
+    assert np.isnan(float(DS.theta_phase_offset[1]))
+    assert int(DS.pole_target[0]) >= 0           # the others are kept
+    res_idx = int(np.asarray(DS.res_idxs[:])[1])
+    mark = dl.tone_marks(root, res_idx)[-1]
+    assert (mark['kind'], mark['text'], mark['scope']) == \
+        ('bad', 'bifurcated', 'global')
+    assert res_idx in dl.bad_tones(root, f'ts_cal0/{name}')
+    rows, n_first = pole.review_order(DS)
+    assert 1 not in rows[:n_first]
+
+
 def test_05b_calibrate_streams_pole(tmp_path, monkeypatch, capsys):
     """
     Calibrate streams with the pole-inversion calibration in batch: every
