@@ -318,6 +318,7 @@ or name.
 | `CN_LOWPASS_HZ` | On the modes while iterating (`None`: Nyquist / 10) |
 | `CN_HIGHPASS_HZ` | While finding the weights (`None`: `FMIN_MULT` / duration; `0`: off) |
 | `CN_FILTER_ORDER` | Order of the highpass and lowpass filters above |
+| `CN_CHUNKS` | For memory: analyze each tone write in this many chunks of nearby tone frequency (sorted by frequency, the same number of tones each, the last chunk taking the leftovers). Only the common modes change: they are found per chunk, and saved per chunk (`common_modes/write{k}_chunk{c}`); with `'photons'` the high-energy events are also found per chunk. `1`: the whole write. The memory error names the number that fits `MEMORY_GB` |
 | `BAD_TONES` | Resonators left out, besides the tone marks |
 | `DEGLITCH` | `None` (keep the pulses), `'peaks'`, or `'photons'`: see Deglitching |
 | `GLITCH_PRE_S`, `GLITCH_POST_S` | Time replaced before and after each pulse, s |
@@ -333,4 +334,4 @@ or name.
 ## Command line
 
 `--name`, `--new`, `--load`, `--overwrite`, `--no-gui`, `--no-cn`,
-`--deglitch photons --photons name`.
+`--chunks n`, `--deglitch photons --photons name`.

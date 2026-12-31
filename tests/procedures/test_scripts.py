@@ -3435,6 +3435,67 @@ def test_06c_reuses_timestreams(photon_store, monkeypatch, capsys):
     assert 'computed again after the review' in capsys.readouterr().out
 
 
+def test_06c_chunks(photon_store, monkeypatch):
+    """
+    --chunks: each tone write in chunks of nearby frequency; the raw
+    spectra are those of one pass, the common modes are found per chunk
+    (saved per chunk), the chunks are reused after the review, and the
+    memory check counts one chunk and names the chunks that would fit.
+    """
+    from citkid.pipeline import psds
+    path, _ = photon_store
+    root = dl.open_store(path)
+    m = load_script('6c_psds.py')
+    monkeypatch.setattr(m, 'TIMESTREAMS', [0])
+    args = m.parse_args(['--store', str(path), '--name', 'chunks',
+                         '--no-gui', '--chunks', '2'])
+    settings = m.analysis_settings(args)
+    assert settings['cn_chunks'] == 2
+    timestreams, datasets = psds.list_timestreams(root)
+    ts = psds.select_timestreams(timestreams, [0], root = root)[0]
+    DS = datasets[ts['cal']][ts['dataset']]['DS']
+    f_reduced = psds.union_freqs([ts], settings['fmin_mult'],
+                                 settings['fmax_div'])
+    one = psds.analyze_timestream(root, ts, DS, f_reduced,
+                                  dict(settings, cn_chunks = 1))
+    two = psds.analyze_timestream(root, ts, DS, f_reduced, settings)
+    for key in ('sxx_reduced', 'sfactor_reduced', 'sxx_binned'):
+        np.testing.assert_allclose(two[key], one[key], rtol = 1e-9,
+                                   equal_nan = True)
+    n_writes = len(one['writes'])
+    assert len(two['writes']) == 2 * n_writes
+    assert [w['chunk'] for w in two['writes']][:2] == [0, 1]
+    rows = np.concatenate([w['rows'] for w in two['writes']])
+    assert sorted(rows.tolist()) == sorted(np.asarray(ts['rows']).tolist())
+    assert np.isfinite(two['sxx_reduced_cn'][:, two['valid_reduced']]).any()
+    # Kept for the review per (write, chunk), then reused
+    raw = psds.analyze_timestream(root, ts, DS, f_reduced,
+                                  dict(settings, cn_remove = False),
+                                  keep_x = True)
+    assert all(isinstance(k, tuple) for k in raw['x'])
+    again = psds.analyze_timestream(root, ts, DS, f_reduced, settings,
+                                    reuse = raw)
+    np.testing.assert_allclose(again['sxx_reduced_cn'],
+                               two['sxx_reduced_cn'], rtol = 1e-6,
+                               equal_nan = True)
+    # The script saves each chunk's modes and reads them back in order
+    m.main(args)
+    grp = psds.matching_group(dl.open_store(path), 'chunks', [0])
+    assert grp.attrs['settings']['cn_chunks'] == 2
+    names = sorted(grp['timestream0']['common_modes'].group_keys())
+    assert names[:2] == ['write0_chunk0', 'write0_chunk1']
+    loaded = psds.load_timestream(grp['timestream0'])
+    assert [w['chunk'] for w in loaded['common_modes']][:2] == [0, 1]
+    # Over budget: the error names the chunks needed
+    size = 8 * len(ts['rows']) * (ts['stop'] - ts['start'])
+    with pytest.raises(MemoryError, match = 'CN_CHUNKS to'):
+        psds.analyze_timestream(root, ts, DS, f_reduced,
+                                dict(settings, cn_chunks = 1,
+                                     memory_gb = 2 * size / 1e9))
+    assert m.keep_in_memory([ts], 3.5 * size / 1e9, chunks = 2) == [True]
+    assert m.keep_in_memory([ts], 3.5 * size / 1e9) == [False]
+
+
 def test_cal_tones_total(tmp_path, monkeypatch, capsys):
     """
     N_CAL_TONES is the whole tuning's count, spread over the NCO

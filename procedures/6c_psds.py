@@ -43,6 +43,7 @@ CN_N_ITER = 5
 CN_LOWPASS_HZ = None
 CN_HIGHPASS_HZ = None
 CN_FILTER_ORDER = 2
+CN_CHUNKS = 1
 
 # Tones left out
 BAD_TONES = []
@@ -105,6 +106,10 @@ def parse_args(argv = None):
                    help = 'replace the existing set without asking')
     p.add_argument('--no-cn', action = 'store_true',
                    help = 'keep the common modes')
+    p.add_argument('--chunks', type = int, default = CN_CHUNKS,
+                   help = 'analyze each tone write in this many chunks of '
+                   'nearby frequency, for memory; the common modes are '
+                   'found per chunk (default CN_CHUNKS)')
     p.add_argument('--name', default = NAME,
                    help = 'name of this set of spectra')
     p.add_argument('--notes', default = NOTES,
@@ -153,6 +158,7 @@ def analysis_settings(args):
         cn_remove = CN_REMOVE and not args.no_cn, cn_n_comp = CN_N_COMP,
         cn_n_iter = CN_N_ITER, cn_lowpass_hz = CN_LOWPASS_HZ,
         cn_highpass_hz = CN_HIGHPASS_HZ, cn_filter_order = CN_FILTER_ORDER,
+        cn_chunks = max(1, int(getattr(args, 'chunks', CN_CHUNKS) or 1)),
         deglitch = args.deglitch, glitch_pre_s = GLITCH_PRE_S,
         glitch_post_s = GLITCH_POST_S, glitch_sign = GLITCH_SIGN,
         glitch_nstd = GLITCH_NSTD, glitch_baseline_s = GLITCH_BASELINE_S,
@@ -241,7 +247,9 @@ def report(ts, result, settings, bad = None):
         text += f", {int(result['n_glitches'][ok].clip(0).sum())} glitches"
     if settings['cn_remove']:
         text += ', common modes ' + ', '.join(
-            f"{w['name']}: {w['n_comp']}" for w in result['writes'])
+            f"{w['name']}"
+            + ('' if w.get('chunk') is None else f" chunk {w['chunk'] + 1}")
+            + f": {w['n_comp']}" for w in result['writes'])
     print(text + (f', {len(bad)} marked bad in the window' if bad else ''))
     for r, s in zip(ts['res_idxs'], result['status']):
         if s:
@@ -324,7 +332,8 @@ def main(args):
     try:
         # Every timestream's raw spectra first, one window over all of
         # them, then each one's common modes and saving
-        keep = keep_in_memory(chosen, settings['memory_gb'])
+        keep = keep_in_memory(chosen, settings['memory_gb'],
+                              settings.get('cn_chunks') or 1)
         items = [prepare_one(root, ts, j, datasets, out_grp, f_reduced,
                              settings, ref_grp, saved, choice,
                              interactive, existing = existing,
@@ -346,17 +355,18 @@ def main(args):
     print(f'Done: {out_grp.path}')
     return out
 
-def keep_in_memory(chosen, memory_gb):
+def keep_in_memory(chosen, memory_gb, chunks = 1):
     """
     Decide which timestreams stay in memory from the raw pass to the
     common-mode pass: in order, each while the timestreams kept so far,
     its own, and the working copies of the common-mode removal (about
-    four times its size) fit in ``memory_gb``. The others are computed
-    again after the review.
+    four times its size, or of one chunk's) fit in ``memory_gb``. The
+    others are computed again after the review.
 
     Parameters:
     chosen (list of dict): the timestreams.
     memory_gb (float): the memory budget, GB.
+    chunks (int): ``CN_CHUNKS``. Default 1.
 
     Returns:
     keep (list of bool): per timestream.
@@ -365,7 +375,7 @@ def keep_in_memory(chosen, memory_gb):
     kept, keep = 0., []
     for ts in chosen:
         size = 8. * len(ts['res_idxs']) * (ts['stop'] - ts['start'])
-        ok = kept + 5 * size <= budget
+        ok = kept + size * (1 + 4. / max(1, int(chunks))) <= budget
         keep.append(ok)
         if ok:
             kept += size

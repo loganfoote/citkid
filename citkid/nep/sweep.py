@@ -474,11 +474,21 @@ class PowerSweep:
                           else np.nan for row in self.rows[:, j]]
         glitches = {int(r): result['glitch_idxs'][p]
                     for p, r in enumerate(ts['rows'])}
-        write_idx = {int(r): int(result['write_idx'][p])
-                     for p, r in enumerate(ts['rows'])}
-        writes = {int(w['index']): dict(modes_dec = w['modes_dec'],
-                                        dt_dec = float(w['dt_dec']))
-                  for w in result.get('writes', []) if 'modes_dec' in w}
+        # Each tone's common modes: its write's, or its chunk's when
+        # the writes were analyzed in chunks (cn_chunks)
+        modes = [w for w in result.get('writes', []) if 'modes_dec' in w]
+        if any(w.get('chunk') is not None for w in modes):
+            writes = {k: dict(modes_dec = w['modes_dec'],
+                              dt_dec = float(w['dt_dec']))
+                      for k, w in enumerate(modes)}
+            write_idx = {int(r): k for k, w in enumerate(modes)
+                         for r in w['rows']}
+        else:
+            write_idx = {int(r): int(result['write_idx'][p])
+                         for p, r in enumerate(ts['rows'])}
+            writes = {int(w['index']): dict(modes_dec = w['modes_dec'],
+                                            dt_dec = float(w['dt_dec']))
+                      for w in modes}
         self.review[j] = dict(glitch_idxs = glitches, write_idx = write_idx,
                               writes = writes)
 

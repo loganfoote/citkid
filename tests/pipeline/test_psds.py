@@ -245,3 +245,23 @@ def test_remove_common_modes_leaves_input_alone():
     out = psds.remove_common_modes(x, 1e-3, 1, 2, (50., 2), (1., 2))
     assert np.isnan(out['y'][2]).all() and np.isfinite(out['y'][[0, 1, 3, 4]]).all()
     assert out['fit_rows'].tolist() == [0, 1, 3, 4]
+
+
+def test_chunk_tones():
+    """
+    Chunks of nearby frequency, len // n each, the last taking the
+    leftovers; never more chunks than tones.
+    """
+    f = np.array([5., 1., 4., 2., 3., 7., 6.])
+    chunks = psds.chunk_tones(f, 2)
+    assert [f[c].tolist() for c in chunks] == [[1., 2., 3.],
+                                               [5., 4., 7., 6.]]
+    assert sorted(np.concatenate(chunks).tolist()) == list(range(7))
+    assert all((np.diff(c) > 0).all() for c in chunks)
+    assert len(psds.chunk_tones(f, 1)) == 1
+    assert [len(c) for c in psds.chunk_tones(f, 3)] == [2, 2, 3]
+    assert [len(c) for c in psds.chunk_tones(f[:2], 5)] == [1, 1]
+    # A set made before cn_chunks still matches unchunked settings
+    s = dict(cn_chunks = 1)
+    assert 'cn_chunks' not in psds.spectra_settings(s)
+    assert psds.spectra_settings(dict(cn_chunks = 2))['cn_chunks'] == 2

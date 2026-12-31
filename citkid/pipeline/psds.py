@@ -553,6 +553,52 @@ RAW_KEYS = ('write_idx', 'status', 'n_glitches', 'glitch_frac',
             'sxx_reduced', 'sfactor_reduced')
 RAW_BINNED = ('sxx_binned', 'spar_binned', 'sper_binned')
 
+def chunk_tones(freqs, n_chunks):
+    """
+    Split a write's tones into chunks of nearby frequency: sorted by
+    frequency, ``len // n_chunks`` tones each, the last chunk taking the
+    tones left over.
+
+    Parameters:
+    freqs (array-like): the tones' frequencies (any unit; the order is
+        all that matters).
+    n_chunks (int): the number of chunks; at most one per tone.
+
+    Returns:
+    chunks (list of np.array): per chunk, positions into ``freqs``, in
+        increasing order.
+    """
+    freqs = np.asarray(freqs, dtype = float)
+    n = len(freqs)
+    k = max(1, min(int(n_chunks or 1), n))
+    order = np.argsort(freqs, kind = 'stable')
+    size = n // k
+    cuts = [c * size for c in range(k)] + [n]
+    return [np.sort(order[cuts[c]:cuts[c + 1]]) for c in range(k)]
+
+def _write_chunks(DS, rows, n_chunks):
+    """
+    Split a write's DataSet rows into chunks of nearby tone frequency
+    (``chunk_tones``), by ``DS.fres``, else by row order.
+
+    Parameters:
+    DS (DataSet): the calibration DataSet.
+    rows (np.array): the write's rows.
+    n_chunks (int): the number of chunks.
+
+    Returns:
+    chunks (list of np.array): the rows of each chunk.
+    """
+    if int(n_chunks or 1) <= 1:
+        return [rows]
+    try:
+        freqs = np.asarray(DS.fres[rows.tolist()], dtype = float)
+    except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+        freqs = np.arange(len(rows), dtype = float)
+    if len(freqs) != len(rows) or not np.isfinite(freqs).all():
+        freqs = np.arange(len(rows), dtype = float)
+    return [rows[c] for c in chunk_tones(freqs, n_chunks)]
+
 def analyze_timestream(
     root, ts, DS, f_reduced, settings, filters = None,
     photon_settings = None, progress = None, exclude = None,
@@ -572,7 +618,11 @@ def analyze_timestream(
         evaluated, the others are NaN.
     settings (dict): ``nbins``, ``fmin_mult``, ``fmax_div``,
         ``cn_remove`` (bool),
-        ``cn_n_comp``, ``cn_n_iter``, ``cn_lowpass_hz`` (None: a tenth of
+        ``cn_n_comp``, ``cn_n_iter``, optionally ``cn_chunks`` (default
+        1: each tone write is analyzed in this many chunks of nearby
+        tone frequency, ``chunk_tones``, for memory; the common modes
+        are then found per chunk; deglitch = 'photons' finds
+        coincidences per chunk), ``cn_lowpass_hz`` (None: a tenth of
         the Nyquist frequency), ``cn_highpass_hz`` (None: ``fmin_mult`` /
         duration; 0: none), ``cn_filter_order``, ``deglitch`` (None,
         'peaks' or 'photons'), ``glitch_pre_s``, ``glitch_post_s``,
@@ -598,7 +648,8 @@ def analyze_timestream(
         to the write's calibrated, deglitched timestreams ((ntones,
         nsamples), the excluded tones NaN), in memory only, for a
         later call with ``reuse`` (the common-mode removal after a
-        review of the raw spectra). Default False.
+        review of the raw spectra); keyed by (write index, chunk) with
+        ``cn_chunks`` > 1. Default False.
     reuse (dict or None): a result of this function with ``x`` (the
         same timestream and settings, ``cn_remove`` aside): the
         timestreams are not loaded, calibrated or deglitched again
@@ -625,11 +676,13 @@ def analyze_timestream(
         ``glitch_idxs`` (per tone: the glitch samples found with
         ``deglitch`` = 'peaks', else empty),
         ``cn_weights`` ((ntones, n_comp), NaN-padded), ``writes`` (list
-        per write: ``index``, ``name``, ``rows``, ``n_comp``,
-        ``sxx_binned`` of the common modes, ``sigma_iter``).
+        per write, or per chunk of a write: ``index``, ``name``,
+        ``rows``, ``n_comp``, ``sxx_binned`` of the common modes,
+        ``sigma_iter``; with ``cn_chunks`` > 1 also ``chunk``).
 
     Raises:
-    MemoryError: if a write's timestreams would exceed ``memory_gb``.
+    MemoryError: if a write's (chunk's) timestreams would exceed
+        ``memory_gb``.
     ValueError: if ``deglitch`` is 'photons' without ``filters``, or
         ``reuse`` has no timestreams for a write (no ``keep_x``).
     """
@@ -679,34 +732,46 @@ def analyze_timestream(
     # The per-tone arrays follow ts['rows'] (the calibrated tones), not
     # the DataSet's row numbers
     pos = {int(r): i for i, r in enumerate(ts['rows'])}
-    for w, name, rows in pf.tone_writes(root, ts):
-        rows = np.asarray(rows, dtype = np.int64)
+    n_chunks = max(1, int(s.get('cn_chunks') or 1))
+    # Each tone write, in chunks of nearby tone frequency (one by default)
+    units = []
+    for w, name, wrows in pf.tone_writes(root, ts):
+        wrows = np.asarray(wrows, dtype = np.int64)
+        chunks = _write_chunks(DS, wrows, n_chunks)
+        for c, rows in enumerate(chunks):
+            units.append((w, name, rows,
+                          None if len(chunks) == 1 else c, len(chunks)))
+    for w, name, rows, chunk, nc in units:
         idx = np.array([pos[int(r)] for r in rows], dtype = np.int64)
+        key = w if chunk is None else (w, chunk)
+        label = name if chunk is None else f'{name} chunk {chunk + 1}/{nc}'
         # About 4 float64 arrays of the write's timestreams at the peak
         # (the calibration's three outputs plus a stream chunk, or the
         # common-mode removal's working copies)
         need = (5 if has_xi else 4) * len(rows) * T * 8
-        if need > float(s['memory_gb']) * 1e9:
+        budget = float(s['memory_gb']) * 1e9
+        if need > budget:
+            more = int(np.ceil(nc * need / budget))
             raise MemoryError(
-                f"{ts['run']} write {name}: {len(rows)} tones of {T} "
-                f'samples need about {need / 1e9:.1f} GB; raise MEMORY_GB '
-                'or analyze a shorter run')
+                f"{ts['run']} write {label}: {len(rows)} tones of {T} "
+                f'samples need about {need / 1e9:.1f} GB; raise MEMORY_GB, '
+                f'set CN_CHUNKS to {more} or more, or analyze a shorter run')
         if progress is not None:
             progress(f"{ts['run']} ({ts['name']}), tone set "
-                     f"{ts['tone_set']}, {name}: {len(rows)} tones"
+                     f"{ts['tone_set']}, {label}: {len(rows)} tones"
                      + (' (timestreams kept from the review)'
                         if reuse is not None else ''))
         if reuse is not None:
-            x = _reuse_write(out, reuse, w, idx, ts, exclude, n)
+            x = _reuse_write(out, reuse, key, idx, ts, exclude, n)
             if not s['cn_remove']:
                 if keep_x:
-                    out['x'][w] = x
+                    out['x'][key] = x
                 else:
                     del x
                 continue
             _remove_write_modes(out, x, w, name, rows, idx, dt, s,
                                 f_reduced, valid, bins, lowpass_hz,
-                                order, highpass)
+                                order, highpass, chunk)
             continue
         cal = apply_stream_calibration(
             DS, root, ts['source'], rows = rows,
@@ -771,12 +836,12 @@ def analyze_timestream(
             del xi
         if not s['cn_remove']:
             if keep_x:
-                out['x'][w] = x
+                out['x'][key] = x
             else:
                 del x
             continue
         _remove_write_modes(out, x, w, name, rows, idx, dt, s, f_reduced,
-                            valid, bins, lowpass_hz, order, highpass)
+                            valid, bins, lowpass_hz, order, highpass, chunk)
     for key in ('sxx_binned', 'sxx_binned_cn', 'spar_binned', 'sper_binned',
                 'sxx_imag_binned'):
         if key in out and out[key] is None:
@@ -792,7 +857,7 @@ def _reuse_write(out, reuse, w, idx, ts, exclude, n):
     Parameters:
     out (dict): the result being made.
     reuse (dict): the earlier result; its ``x[w]`` is removed.
-    w (int): the write's index.
+    w (int or tuple): the write's index, or (write index, chunk).
     idx (np.array): the write's tones' positions in ``ts['rows']``.
     ts (dict): the timestream.
     exclude (dict or None): res_idx: reason, tones left out.
@@ -832,22 +897,24 @@ def _reuse_write(out, reuse, w, idx, ts, exclude, n):
 
 def _remove_write_modes(
     out, x, w, name, rows, idx, dt, s, f_reduced, valid, bins, lowpass_hz,
-    order, highpass
+    order, highpass, chunk = None
 ):
     """
-    Remove one write's common modes and record the spectra after them
-    (``x`` is used up).
+    Remove one write's (or chunk's) common modes and record the spectra
+    after them (``x`` is used up).
 
     Parameters:
     out (dict): the result being made.
     x (np.array): the write's timestreams.
-    w (int), name (str), rows (np.array): the write.
+    w (int), name (str), rows (np.array): the write (its chunk's rows).
     idx (np.array): the write's tones' positions in ``ts['rows']``.
     dt (float): sample period, s.
     s (dict): the settings.
     f_reduced, valid, bins: see ``psd_summary``.
     lowpass_hz (float), order (int), highpass (tuple or None): the
         filters of ``remove_common_modes``.
+    chunk (int or None): the chunk of the write (``cn_chunks``); None:
+        the whole write.
     """
     n = len(out['status'])
     cm = remove_common_modes(x, dt, s['cn_n_comp'], s['cn_n_iter'],
@@ -865,6 +932,8 @@ def _remove_write_modes(
     write = dict(
         index = w, name = name, rows = rows, n_comp = cm['n_comp'],
         f_binned = fbA, sxx_binned = sA, sigma_iter = cm['sigma_iter'])
+    if chunk is not None:
+        write['chunk'] = int(chunk)
     if s.get('modes_rate_hz') and cm['n_comp']:
         # The modes at a low sample rate, to take out of a tone
         # computed again later without finding them again
@@ -917,7 +986,8 @@ def save_timestream(grp, ts, result, settings, bad = None, limits = None):
     (10 log10 of their ratio at ``f_reduced``, dB); with
     common-mode removal also ``sxx_reduced_cn``, ``sxx_binned_cn``,
     ``cn_weights`` ((ntones, n_comp)), and ``common_modes/write{k}/``
-    per tone write (attrs ``name``, ``n_comp``; arrays ``rows``,
+    per tone write, ``write{k}_chunk{c}`` per chunk with ``cn_chunks``
+    (attrs ``name``, ``n_comp``, ``chunk`` if chunked; arrays ``rows``,
     ``f_binned``, ``sxx_binned`` ((n_comp, nb): the modes' spectra),
     ``sigma_iter`` ((n_iter, tones): residual sigma per iteration)).
 
@@ -972,9 +1042,12 @@ def save_timestream(grp, ts, result, settings, bad = None, limits = None):
         dl.write_array(grp, key, result[key])
     cm = dl.create_group(grp, 'common_modes', 'analysis')
     for w in result['writes']:
-        g = dl.create_group(cm, f"write{w['index']}", 'analysis',
-                            attrs = dict(name = w['name'],
-                                         n_comp = w['n_comp']))
+        attrs = dict(name = w['name'], n_comp = w['n_comp'])
+        gname = f"write{w['index']}"
+        if w.get('chunk') is not None:
+            attrs['chunk'] = int(w['chunk'])
+            gname += f"_chunk{w['chunk']}"
+        g = dl.create_group(cm, gname, 'analysis', attrs = attrs)
         dl.write_array(g, 'rows', np.asarray(w['rows'], dtype = np.int64))
         for key in ('f_binned', 'sxx_binned', 'sigma_iter'):
             dl.write_array(g, key, w[key])
@@ -985,7 +1058,7 @@ SPECTRA_SETTINGS = (
     'cn_lowpass_hz', 'cn_highpass_hz', 'cn_filter_order', 'deglitch',
     'glitch_pre_s', 'glitch_post_s', 'glitch_sign', 'glitch_nstd',
     'glitch_baseline_s', 'glitch_distance_s', 'glitch_rounds',
-    'glitch_pulses', 'coinc_win', 'hee_min_mult', 'photons')
+    'glitch_pulses', 'coinc_win', 'hee_min_mult', 'photons', 'cn_chunks')
 
 def spectra_settings(settings):
     """
@@ -996,9 +1069,13 @@ def spectra_settings(settings):
     settings (dict): ``analyze_timestream`` settings.
 
     Returns:
-    kept (dict): those settings, JSON-like.
+    kept (dict): those settings, JSON-like; ``cn_chunks`` only when
+        above 1 (sets made before it match).
     """
-    return dl.to_jsonable({k: settings.get(k) for k in SPECTRA_SETTINGS})
+    kept = {k: settings.get(k) for k in SPECTRA_SETTINGS}
+    if int(kept.get('cn_chunks') or 1) <= 1:
+        kept.pop('cn_chunks')
+    return dl.to_jsonable(kept)
 
 def same_spectra(grp, ts, settings, exclude):
     """
@@ -1055,17 +1132,23 @@ def load_timestream(grp):
 
     Returns:
     out (dict): the group's attributes, every array (by name), and
-        ``common_modes`` (list of dict per write: its attributes and
-        arrays), if any.
+        ``common_modes`` (list of dict per write, or per chunk of a
+        write: its attributes and arrays), if any.
     """
     out = dict(grp.attrs)
     for name, arr in grp.arrays():
         out[name] = arr[:]
     if 'common_modes' in grp:
         cm = grp['common_modes']
+
+        def order(t):
+            """(write index, chunk) of 'write{k}' or 'write{k}_chunk{c}'."""
+            w, _, c = t[5:].partition('_chunk')
+            return int(w), int(c or 0)
+
         out['common_modes'] = [
             dict(cm[w].attrs, **{k: v[:] for k, v in cm[w].arrays()})
-            for w in sorted(cm.group_keys(), key = lambda t: int(t[5:]))]
+            for w in sorted(cm.group_keys(), key = order)]
     return out
 
 def find_group(root, p):
